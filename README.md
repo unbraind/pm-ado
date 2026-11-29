@@ -22,6 +22,20 @@ The package exports its SDK through `main` and `types` and registers commands
 with pm. It has no standalone `bin`: use `npx pm` or `bunx --bun pm` through
 the installed host. npm/Bun dependency installation alone does not activate it.
 
+After activation, check extension compatibility in a fresh project with the
+intended host version. Both commands run locally without Azure credentials.
+
+```sh
+npx --no-install pm health --strict-exit --full --json
+bunx --bun --no-install pm health --strict-exit --full --output-format toon
+```
+
+For a release check, install the candidate tarball in place of `pm-ado` in the
+npm or Bun install command above and pin `@unbrained/pm-cli@<host-version>`.
+After publication, repeat in a fresh project with `pm-ado@<published-version>`
+and the same host. A successful project install lists all ten `ado` commands.
+Strict health reports a legacy handler warning for each affected command.
+
 ### Daily release
 
 Configure the npm trusted publisher for `unbraind/pm-ado` with workflow file
@@ -73,8 +87,9 @@ being linked to a different local item. The same-organization URL check follows
 
 ## Status
 
-The package registers `pm ado validate`, `pm ado import`, `pm ado export` and
-`pm ado sync`. Commands use the host SDK for item mutations, expanded batch
+Under `pm ado`, the package registers `validate`, `import`, `export`, `sync`,
+`artifact-plan`, `refresh-plan`, `resolve-plan`, `resolve-apply`, `move-preview`
+and `contract`. The sync commands use the host SDK for item mutations, expanded batch
 reads, revision-checked updates, typed relation adapters and a dedicated base
 snapshot for per-field three-way reconciliation. Conflicts have structured
 receipts and nonzero exits; dry-run previews perform no item or remote writes.

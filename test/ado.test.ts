@@ -779,6 +779,23 @@ function edge(rel: string, id: number): AdoRelation {
   return { rel, url: `${CONFIG.orgUrl}/_apis/wit/workItems/${id}` };
 }
 
+test("typed relation guidance requires a successful fresh import before export", () => {
+  const guide = readFileSync(new URL("../docs/typed-relations.md", import.meta.url), "utf8");
+  const usage = guide.match(/^## Usage\r?\n[\s\S]*?^```ts\r?\n([\s\S]*?)^```/mu)?.[1];
+  assert.ok(usage, "the usage example must show a relation export preview");
+  assert.match(usage, /await importRelations\([\s\S]+await exportRelations\(/u);
+  assert.doesNotMatch(usage, /updateWorkItem/u, "the import example must not automatically dispatch an export");
+
+  const recovery = guide.match(/^## Recovering after a failed import\r?\n([\s\S]*?)(?=^## )/mu)?.[1]?.replace(/\s+/gu, " ");
+  assert.ok(recovery, "the recovery steps must be explicit");
+  assert.match(recovery, /fetch a fresh expanded remote snapshot and retry `importRelations`/ui);
+  assert.match(recovery, /A successful retry preserves local links that are absent remotely/u);
+  assert.match(recovery, /Check both ends of a link, including any inverse operation/u);
+  assert.match(recovery, /Keep export paused for affected links until the discrepancy is resolved/u);
+  assert.match(recovery, /Re-read both sides and re-plan before applying only the operations that reflect the resolved export intent/u);
+  assert.match(recovery, /Leave the whole plan paused if any operation still depends on an unresolved discrepancy or an incomplete view of either endpoint/u);
+});
+
 for (const implementation of [
   { name: "source", importRelations, exportRelations, AdoClient, CommandError },
   { name: "built", importRelations: built.importRelations, exportRelations: built.exportRelations, AdoClient: built.AdoClient, CommandError: built.CommandError },
@@ -830,6 +847,102 @@ for (const implementation of [
     assert.equal(result.updated.length, 1, "a fresh plan finishes only the missing endpoint");
     assert.equal((await pm.get(ids[0]!)).item.parent, ids[3]);
     assert.equal((await pm.get(ids[1]!)).item.parent, ids[3]);
+  });
+  test(`${implementation.name}: forward-only relation failure reconciles a changed remote parent before export`, async (t) => {
+    const { pm, identities } = await relationTracker(t, 4);
+    const hierarchy = "System.LinkTypes.Hierarchy-Reverse";
+    const fixture = relationService([1, 2].map((id) => ({ id, rev: 1, fields: {}, relations: [edge(hierarchy, 4)] })));
+    const client = new implementation.AdoClient(CONFIG, fixture.transport);
+    const first = await client.getWorkItems([1, 2]);
+    const update = pm.update.bind(pm);
+    let completed: string | undefined;
+    pm.update = async (id, options) => {
+      if (completed) throw new Error("later endpoint refused");
+      const result = await update(id, options);
+      completed = id;
+      return result;
+    };
+    await assert.rejects(implementation.importRelations(first, CONFIG.orgUrl, identities, pm), /later endpoint refused/u);
+    pm.update = update;
+    const moved = first.find((item) => identities.get(item.id) === completed)!;
+    assert.equal((await pm.get(completed!)).item.parent, identities.get(4));
+    fixture.items.set(moved.id, { ...moved, rev: 2, relations: [edge(hierarchy, 3)] });
+
+    const fresh = await client.getWorkItems([1, 2]);
+    const changed = fresh.find((item) => item.id === moved.id)!;
+    assert.equal(changed.rev, 2);
+    const premature = await implementation.exportRelations(changed, CONFIG.orgUrl, identities, pm);
+    assert.deepEqual(premature.operations, [
+      { op: "remove", path: "/relations/0" },
+      { op: "add", path: "/relations/-", value: edge(hierarchy, 4) },
+    ], "even the fresh revision would allow overwriting the peer's move");
+    await implementation.importRelations(fresh, CONFIG.orgUrl, identities, pm);
+    for (const item of fresh) {
+      assert.equal((await pm.get(identities.get(item.id)!)).item.parent, identities.get(item.id === moved.id ? 3 : 4));
+      assert.deepEqual((await implementation.exportRelations(item, CONFIG.orgUrl, identities, pm)).operations, []);
+    }
+    assert.equal(fixture.patches.length, 0);
+  });
+  test(`${implementation.name}: forward-only relation failure can recreate a deleted link on export after an additive retry`, async (t) => {
+    const custom = { "Custom.Precedes": "blocks", "Custom.Follows": "blocked_by" } as const;
+    for (const [forward, inverse] of [
+      ["System.LinkTypes.Hierarchy-Reverse", "System.LinkTypes.Hierarchy-Forward"],
+      ["System.LinkTypes.Dependency-Forward", "System.LinkTypes.Dependency-Reverse"],
+      ["System.LinkTypes.Related", "System.LinkTypes.Related"],
+      ["System.LinkTypes.Duplicate-Forward", "System.LinkTypes.Duplicate-Reverse"],
+      ["Custom.Precedes", "Custom.Follows"],
+    ] as const) await t.test(forward, async (sub) => {
+      const { pm, identities } = await relationTracker(sub, 3);
+      const fixture = relationService([
+        { id: 1, rev: 1, fields: {}, relations: [edge(forward, 3)] },
+        { id: 2, rev: 1, fields: {}, relations: [edge(forward, 3)] },
+        { id: 3, rev: 1, fields: {}, relations: [] },
+      ]);
+      const client = new implementation.AdoClient(CONFIG, fixture.transport);
+      const first = await client.getWorkItems([1, 2, 3]);
+      const update = pm.update.bind(pm);
+      let committed: string | undefined;
+      pm.update = async (id, options) => {
+        if (committed) throw new Error("later endpoint refused");
+        const result = await update(id, options);
+        committed = id;
+        return result;
+      };
+      await assert.rejects(implementation.importRelations(first, CONFIG.orgUrl, identities, pm, custom), /later endpoint refused/u);
+      pm.update = update;
+      assert.ok(committed, "the first local relation write must survive the failure");
+      const deleted = first.find((item) => identities.get(item.id) === committed);
+      assert.ok(deleted);
+      const surviving = first.find((item) => item.id !== deleted.id && item.id !== 3);
+      assert.ok(surviving);
+      // The peer deletes the committed link. The remaining link is still represented at both endpoints.
+      fixture.items.set(deleted.id, { ...deleted, rev: 2, relations: [] });
+      fixture.items.set(3, { id: 3, rev: 2, fields: {}, relations: [edge(inverse, surviving.id)] });
+
+      const fresh = await client.getWorkItems([1, 2, 3]);
+      const retry = await implementation.importRelations(fresh, CONFIG.orgUrl, identities, pm, custom);
+      assert.ok(retry.updated.includes(identities.get(surviving.id)!));
+      assert.ok(!retry.updated.includes(committed), "additive retry leaves the deleted edge's local copy alone");
+      for (const [id, resurrected] of [[deleted.id, edge(forward, 3)], [3, edge(inverse, deleted.id)]] as const) {
+        const item = fresh.find((snapshot) => snapshot.id === id)!;
+        const plan = await implementation.exportRelations(item, CONFIG.orgUrl, identities, pm, custom);
+        assert.deepEqual(plan.operations, [{ op: "add", path: "/relations/-", value: resurrected }]);
+        // Apply each unsafe plan in an independent offline service to prove that a fresh revision accepts it.
+        const unsafe = relationService(fresh);
+        const unsafeClient = new implementation.AdoClient(CONFIG, unsafe.transport);
+        const patched = await unsafeClient.updateWorkItem(id, item.rev, {}, plan.operations);
+        assert.equal(patched.rev, item.rev + 1);
+        assert.ok(patched.relations?.some((value) => value.rel === resurrected.rel && value.url === resurrected.url));
+      }
+
+      // Model an operator explicitly accepting the deletion in the tracker.
+      await pm.update(committed, forward === "System.LinkTypes.Hierarchy-Reverse"
+        ? { unset: ["parent"] } : { depRemove: [identities.get(3)!] });
+      for (const item of await client.getWorkItems([1, 2, 3])) {
+        assert.deepEqual((await implementation.exportRelations(item, CONFIG.orgUrl, identities, pm, custom)).operations, []);
+      }
+      assert.equal(fixture.patches.length, 0);
+    });
   });
   test(`${implementation.name}: typed relations round-trip through a real tracker and HTTP fixtures idempotently`, async (t) => {
     const { pm, identities, ids, pmRoot } = await relationTracker(t);

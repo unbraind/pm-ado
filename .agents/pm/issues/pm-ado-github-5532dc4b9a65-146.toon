@@ -1,0 +1,21 @@
+id: pm-ado-github-5532dc4b9a65-146
+title: Quick-depth release verifier uses a POSIX-only environment assignment in npm scripts
+description: "GH issue #146: https://github.com/unbraind/pm-ado/issues/146 · author @unbraind · created 2026-11-29T14:37:29Z · updated 2026-11-29T14:37:29Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ado#146","github_author:unbraind"
+created_at: "2026-11-29T14:37:29Z"
+updated_at: "2026-11-29T14:37:46.233Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-11-29T14:37:29Z"
+github_link_only: false
+github_number: 146
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-11-29T14:37:29Z"
+github_url: "https://github.com/unbraind/pm-ado/issues/146"
+body: "The package's quick-depth release verifier starts with an inline environment assignment. npm runs package scripts with cmd.exe by default on Windows, where the first word in this script is treated as the command name. A Windows contributor using the default npm shell therefore cannot start the verifier this way.\n\nAt b7de14a, `package.json` defines `release:check:quick` as `PM_TEST_DEPTH=quick npm run release:check`. The CI contract test requires that exact literal, and the reusable Daily Release caller selects this script. This was found by static inspection during #95. Native Windows execution was unavailable during that audit.\n\nPreserve quick depth, argument boundaries, exit status, and the existing npm/Bun verification thresholds. A regression can call the launcher with a small child that reports its effective depth and exit status under the default npm shell on Windows and POSIX. Keep the existing Daily Release caller contract.\n\n[Package script at the inspected revision](https://github.com/unbraind/pm-ado/blob/b7de14a37e27e96c77a493ce17c58e52e7380321/package.json#L45) · [Current contract test](https://github.com/unbraind/pm-ado/blob/b7de14a37e27e96c77a493ce17c58e52e7380321/test/ci-quick-contract.test.ts#L52) · [npm script-shell defaults](https://docs.npmjs.com/cli/v11/commands/npm-run/#script-shell)"

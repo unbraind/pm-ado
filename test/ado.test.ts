@@ -779,6 +779,11 @@ function edge(rel: string, id: number): AdoRelation {
   return { rel, url: `${CONFIG.orgUrl}/_apis/wit/workItems/${id}` };
 }
 
+test("typed relation guidance requires a successful fresh import before export", () => {
+  const guide = readFileSync(new URL("../docs/typed-relations.md", import.meta.url), "utf8").replace(/\s+/gu, " ");
+  assert.match(guide, /After a failed import, stop before exporting\. Fetch a fresh expanded remote snapshot and run `importRelations` again\. Only after that import succeeds, call `exportRelations`/u);
+});
+
 for (const implementation of [
   { name: "source", importRelations, exportRelations, AdoClient, CommandError },
   { name: "built", importRelations: built.importRelations, exportRelations: built.exportRelations, AdoClient: built.AdoClient, CommandError: built.CommandError },
@@ -830,6 +835,41 @@ for (const implementation of [
     assert.equal(result.updated.length, 1, "a fresh plan finishes only the missing endpoint");
     assert.equal((await pm.get(ids[0]!)).item.parent, ids[3]);
     assert.equal((await pm.get(ids[1]!)).item.parent, ids[3]);
+  });
+  test(`${implementation.name}: forward-only relation failure reconciles a changed remote parent before export`, async (t) => {
+    const { pm, identities } = await relationTracker(t, 4);
+    const hierarchy = "System.LinkTypes.Hierarchy-Reverse";
+    const fixture = relationService([1, 2].map((id) => ({ id, rev: 1, fields: {}, relations: [edge(hierarchy, 4)] })));
+    const client = new implementation.AdoClient(CONFIG, fixture.transport);
+    const first = await client.getWorkItems([1, 2]);
+    const update = pm.update.bind(pm);
+    let completed: string | undefined;
+    pm.update = async (id, options) => {
+      if (completed) throw new Error("later endpoint refused");
+      const result = await update(id, options);
+      completed = id;
+      return result;
+    };
+    await assert.rejects(implementation.importRelations(first, CONFIG.orgUrl, identities, pm), /later endpoint refused/u);
+    pm.update = update;
+    const moved = first.find((item) => identities.get(item.id) === completed)!;
+    assert.equal((await pm.get(completed!)).item.parent, identities.get(4));
+    fixture.items.set(moved.id, { ...moved, rev: 2, relations: [edge(hierarchy, 3)] });
+
+    const fresh = await client.getWorkItems([1, 2]);
+    const changed = fresh.find((item) => item.id === moved.id)!;
+    assert.equal(changed.rev, 2);
+    const premature = await implementation.exportRelations(changed, CONFIG.orgUrl, identities, pm);
+    assert.deepEqual(premature.operations, [
+      { op: "remove", path: "/relations/0" },
+      { op: "add", path: "/relations/-", value: edge(hierarchy, 4) },
+    ], "even the fresh revision would allow overwriting the peer's move");
+    await implementation.importRelations(fresh, CONFIG.orgUrl, identities, pm);
+    for (const item of fresh) {
+      assert.equal((await pm.get(identities.get(item.id)!)).item.parent, identities.get(item.id === moved.id ? 3 : 4));
+      assert.deepEqual((await implementation.exportRelations(item, CONFIG.orgUrl, identities, pm)).operations, []);
+    }
+    assert.equal(fixture.patches.length, 0);
   });
   test(`${implementation.name}: typed relations round-trip through a real tracker and HTTP fixtures idempotently`, async (t) => {
     const { pm, identities, ids, pmRoot } = await relationTracker(t);

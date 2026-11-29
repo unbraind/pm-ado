@@ -1,6 +1,7 @@
 /** Adversarial child-process contracts use Node itself as the option parser oracle. */
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, mkdtempSync } from "node:fs";
+import { devNull } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { PmClient } from "@unbrained/pm-cli/sdk";
@@ -275,55 +276,133 @@ test("recorded TypeScript recovery retry declares a compatible runtime", () => {
   assert.match(item, /node --test --test-concurrency=2 --test-name-pattern=\\"resolution recovery serializes two writers\\" test\/sync\.test\.ts/u);
 });
 
-/** Extract portable grouping and reject shell syntax in unquoted option values. */
-function testNamePatterns(command: string): string[] {
-  const patterns: string[] = [];
-  for (const match of command.matchAll(/--test-name-pattern(?:=|\s+)("(?:[^"\\]|\\.)*"|[^\s]+)/gu)) {
-    const raw = match[1];
-    if (raw.startsWith('"')) {
-      // A closed double-quoted word without expansion: POSIX shells still substitute $ and `
-      // inside double quotes, and cmd.exe substitutes %VAR%, so those are refused outright.
-      assert.match(raw, /^"(?:[^"\\$`%]|\\[^$`%])*"$/u, "quoted test patterns must be closed and contain no shell expansion");
-      const tail = command.slice(match.index + match[0].length);
-      assert.ok(tail === "" || /^[\s`]/u.test(tail), "quoted test patterns must group the whole shell argument");
-      // Shell double quotes preserve a backslash that escapes neither a quote nor
-      // another backslash, so quoted regex escapes survive as written; JSON
-      // semantics would wrongly reject an escape such as \d.
-      patterns.push(raw.slice(1, -1).replace(/\\(.)/gsu, (escape, escaped: string) => escaped === '"' || escaped === "\\" ? escaped : escape));
+const selectorFlag = "--test-name-pattern";
+
+/** Read complete words, supporting both a quoted word and --test-name-pattern="value". */
+function shellWords(command: string): string[] {
+  let at = 0;
+  const words: string[] = [];
+  const bare = /[\p{L}\p{N}_./:+,=-]+/uy;
+  // POSIX consumes a doubled backslash inside quotes where Windows may preserve both.
+  const quoted = /"((?:[^"\\$`%!\x00-\x1f]|\\[^\\$`%!\x00-\x1f])*)"/uy;
+  while (at < command.length) {
+    if (command[at] === " " || command[at] === "\t") {
+      at++;
+      continue;
     }
-    else {
-      assert.match(raw, /^[\p{L}\p{N}_./^:+,=\\-]+$/u, "unquoted test patterns must contain no shell metacharacters");
-      patterns.push(raw);
+    const attached = command.startsWith(selectorFlag + '="', at);
+    if (attached) at += selectorFlag.length + 1;
+    const rule = command[at] === '"' ? quoted : bare;
+    rule.lastIndex = at;
+    const word = rule.exec(command);
+    assert.ok(word, `unsupported or incomplete shell word at offset ${at}`);
+    const value = rule === bare ? word[0] : word[1].replaceAll('\\"', '"');
+    words.push(attached ? selectorFlag + "=" + value : value);
+    at = rule.lastIndex;
+    assert.ok(at === command.length || command[at] === " " || command[at] === "\t",
+      `expected a complete shell word at offset ${at}`);
+  }
+
+  return words;
+}
+
+/** Read Node's selector arguments after the optional, fixed build prerequisites. */
+function testNamePatterns(command: string): string[] {
+  const build = "npm run build && npm run build:test && ";
+  const words = shellWords(command.startsWith(build) ? command.slice(build.length) : command);
+  assert.equal(words[0], "node", "linked selectors require a portable Node invocation");
+  const patterns: string[] = [];
+  let sawTest = false;
+  let sawFile = false;
+  for (let index = 1; index < words.length; index++) {
+    const word = words[index];
+    if (word === selectorFlag || word.startsWith(selectorFlag + "=")) {
+      assert.ok(!sawFile, "a selector must precede the test files");
+      const value = word === selectorFlag ? words[++index] : word.slice(selectorFlag.length + 1);
+      assert.ok(value && !value.startsWith("--"), "missing test-name-pattern value");
+      patterns.push(value);
+    } else if (word === "--test" || /^--(?:test-concurrency|test-reporter|import)=.+$/u.test(word)) {
+      assert.ok(!sawFile, "test runner options must precede the test files");
+      if (word === "--test") sawTest = true;
+    } else {
+      assert.match(word, /^test\/[\p{L}\p{N}_. /-]+\.test\.ts$/u, "unexpected test file or ungrouped pattern");
+      sawFile = true;
     }
   }
-  assert.ok(patterns.length > 0, "the option must have a complete pattern argument");
+  assert.ok(sawTest && patterns.length, "a Node test command must have a complete selector");
   return patterns;
 }
 
-/** Current executable links use grouping understood by both POSIX shells and cmd.exe. */
+test("linked selector shell-word corpus", async (t) => {
+  const refusals = {
+    "spaced alternation": ["release gate import allows|other", "two bare words"],
+    "adjacent substitution": ['"a"$(unused)', '"a"`unused`'],
+    "escaped whitespace": ["a\\ b", "a\\\tb"],
+    "shell syntax": ["'two words'", "'a|b'", "a|b", "a;b", "a&b", "a>b", "a<b", "a(b)", "$probe", "%probe%",
+      '"a"|b', '"a"b', "a*b", "a?b", "a[b]", "^round-9", '"a"&&next'],
+    "quoting and expansion": ['"a|b', '"$probe"', '"${probe}"', '"`probe`"', '"%probe%"', '"a\\$b"', '"!NAME!"'],
+    "nonportable quoted backslashes": [String.raw`"a\\b"`],
+    "missing value": ["", '""', "--test-reporter=tap"],
+  };
+  for (const [group, values] of Object.entries(refusals)) await t.test(group, () => {
+    for (const separator of ["=", " "]) for (const value of values)
+      assert.throws(() => testNamePatterns(`node --test --test-name-pattern${separator}${value}`), value);
+  });
+  await t.test("exact selector values", () => {
+    for (const separator of ["=", " "]) for (const [word, expected] of [
+      ["round-8", "round-8"], ['"^round-9"', "^round-9"], ['"two words"', "two words"],
+      ['"a|b"', "a|b"], ['"a\\d"', "a\\d"], ['"a\\d and \\"b\\" [c]"', 'a\\d and "b" [c]'],
+    ]) assert.deepEqual(testNamePatterns(`node --test --test-name-pattern${separator}${word}`), [expected]);
+  });
+  for (const command of [
+    'node --test --test-name-pattern=a --test-name-pattern',
+    'node --test --test-name-pattern=a > output', 'node --test --test-name-pattern=a && next',
+    'node --test --test-name-pattern=a\nnext', 'node --test --test-name-pattern=a test/example.test.ts | next',
+    'NPM_CONFIG_USERCONFIG=/dev/null node --test --test-name-pattern=a',
+    "node --test '--test-name-pattern=a b'", 'node --test --title=--test-name-pattern=decoy',
+    'node --test test/example.test.ts --test-name-pattern=a',
+  ]) assert.throws(() => testNamePatterns(command), command);
+  for (const [command, expected] of [
+    ['node --test --test-name-pattern=round-8', ['round-8']],
+    ['node --test --test-name-pattern "a b" --test-name-pattern="c|d"', ['a b', 'c|d']],
+    ['node --test\t"--test-name-pattern=a b" test/a.test.ts', ['a b']],
+    ['npm run build && npm run build:test && node --test --test-name-pattern="a|b" test/a.test.ts', ['a|b']],
+  ] as const) assert.deepEqual(testNamePatterns(command), expected);
+
+});
+
+/** Audit the executable link on every item, including closed work, and each documented selector command. */
 test("all linked test-name patterns use portable grouping", async () => {
   const pm = new PmClient({ cwd: packageRoot, pmRoot: join(packageRoot, ".agents/pm"), noExtensions: true });
-  for (const separator of ["=", " "]) {
-    for (const value of ["'two words'", "'a|b'", "a|b", "a;b", "a&b", "a>b", "a<b", "a(b)", "$probe", "%probe%", '"a"|b', '"a"b', "a*b", "a?b", "a[b]"])
-      assert.throws(() => testNamePatterns(`node --test --test-name-pattern${separator}${value}`), value);
-    for (const value of ['"a|b', '"$probe"', '"${probe}"', '"`probe`"', '"%probe%"', '"a\\$b"'])
-      assert.throws(() => testNamePatterns(`node --test --test-name-pattern${separator}${value}`), value);
-    for (const value of ["round-8", "^round-9", '"two words"', '"a|b"', '"a\\d"'])
-      assert.equal(testNamePatterns(`node --test --test-name-pattern${separator}${value}`).length, 1);
-    assert.deepEqual(testNamePatterns('node --test --test-name-pattern="a\\d and \\"b\\" [c]"'), ["a\\d and \"b\" [c]"]);
-  }
   const { items } = await pm.listAllComplete();
-  let checked = 0;
-  for (const item of items) for (const link of item.tests ?? []) {
-    if (!link.command?.includes("--test-name-pattern")) continue;
-    assert.doesNotThrow(() => testNamePatterns(link.command!), item.id);
-    checked++;
-  }
+  const commands = items.flatMap((item) => (item.tests ?? []).flatMap(({ command }) =>
+    command?.includes("--test-name-pattern") ? [{ id: item.id, command }] : []));
+  for (const { id, command } of commands)
+    assert.doesNotThrow(() => testNamePatterns(command), `${id}: ${command}`);
   // Public documentation is also an executable source of test commands.
   for (const file of ["README.md", ...readdirSync(join(packageRoot, "docs")).filter((file) => file.endsWith(".md")).map((file) => `docs/${file}`)])
-    for (const line of readFileSync(join(packageRoot, file), "utf8").split("\n"))
+    for (const line of readFileSync(join(packageRoot, file), "utf8").split(/\r?\n/u))
       if (line.includes("--test-name-pattern")) assert.doesNotThrow(() => testNamePatterns(line), file);
-  assert.ok(checked >= 6, "the audit must read all current linked commands");
+  assert.ok(commands.length >= 6, "the audit must read all current linked commands");
+});
+
+test("SDK regression links isolate npm configuration on the current platform", async () => {
+  const pm = new PmClient({ cwd: packageRoot, pmRoot: join(packageRoot, ".agents/pm"), noExtensions: true });
+  const { item } = await pm.get("pm-ado-sdk-adoption", { full: true });
+  const preload = "--import=./test/helpers/isolated-npm-config.ts";
+  for (const selection of ["revision conflict receipts preserve", "SDK adoption docs identify", "review-46 recovered creation exports"]) {
+    const links = (item.tests ?? []).filter(({ command }) => command?.includes(selection));
+    assert.ok(links.length > 0, selection);
+    for (const { command } of links) {
+      assert.ok(command && command.startsWith(`node ${preload} --test `), selection);
+      assert.ok(testNamePatterns(command).some((pattern) => pattern.split("|").includes(selection)), selection);
+    }
+  }
+  const result = await runCommand(process.execPath, [preload, "-p",
+    "JSON.stringify([process.env.NPM_CONFIG_USERCONFIG, process.env.npm_config_userconfig])"], {
+    cwd: packageRoot, env: { NPM_CONFIG_USERCONFIG: "unwanted", npm_config_userconfig: "unwanted" },
+  });
+  assert.deepEqual(JSON.parse(result.stdout), [devNull, devNull]);
 });
 
 /** Every selector alternative must still name a test, rather than hiding behind another match. */

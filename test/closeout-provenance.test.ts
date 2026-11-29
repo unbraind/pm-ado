@@ -76,6 +76,15 @@ test("statement enforcement delivery record and history identify PR 19, not the 
   });
 });
 
+test("an existing CRLF checkout verifies the immutable history and rejects other byte changes", async (t) => {
+  const { pm, id, historyPath } = await deliveryFixture(t);
+  const text = readFileSync(historyPath, "latin1").replace(/\r?\n/gu, "\r\n");
+  writeFileSync(historyPath, text, "latin1");
+  await verifyDelivery(pm, id, historyPath);
+  writeFileSync(historyPath, text.replace("\r\n", " \r\n"), "latin1");
+  await assert.rejects(verifyDelivery(pm, id, historyPath), /byte-identical prefix/u);
+});
+
 test("a failed close affects only its own provenance subtest", (t) => {
   const { root, cleanup } = fixtureDirectory("ado-closeout-failure-");
   t.after(cleanup);
@@ -108,6 +117,11 @@ PmClient.prototype.close = function (...args) {
   }
 });
 
+/** Recover the LF byte stream without decoding or changing any other bytes. */
+function lfBytes(bytes: Buffer): Buffer {
+  return Buffer.from(bytes.toString("latin1").replaceAll("\r\n", "\n"), "latin1");
+}
+
 test("byte-pinned history and public consumer baselines retain LF under autocrlf checkouts", async (t) => {
   const { root, cleanup } = fixtureDirectory("ado-lf-checkout-");
   t.after(cleanup);
@@ -116,7 +130,10 @@ test("byte-pinned history and public consumer baselines retain LF under autocrlf
     ...readdirSync(join(packageRoot, fixtures), { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(packageRoot.length + 1)),
     ...readdirSync(join(packageRoot, "dist")).filter((entry) => entry.endsWith(".d.ts")).map((entry) => `dist/${entry}`)];
-  const original = new Map(files.map((file) => [file, readFileSync(join(packageRoot, file))]));
+  // Start from CRLF input on every host, including an already-converted checkout.
+  const original = new Map(files.map((file) => [file, Buffer.from(
+    readFileSync(join(packageRoot, file), "latin1").replace(/\r?\n/gu, "\r\n"), "latin1",
+  )]));
   cpSync(join(packageRoot, ".gitattributes"), join(root, ".gitattributes"));
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: root,
     GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -130,7 +147,7 @@ test("byte-pinned history and public consumer baselines retain LF under autocrlf
   for (const file of files) rmSync(join(root, file));
   await runCommand("git", ["checkout-index", "--all", "--force"], { cwd: root, env });
   for (const [file, bytes] of original)
-    assert.deepEqual(readFileSync(join(root, file)), bytes, `${file}: checkout must preserve pinned bytes`);
+    assert.deepEqual(readFileSync(join(root, file)), lfBytes(bytes), `${file}: checkout must preserve pinned bytes`);
 });
 
 /** Compare every delivery-bearing value and the immutable correction prefix in a non-git tracker. */
@@ -139,9 +156,9 @@ async function verifyDelivery(pm: PmClient, id: string, historyPath: string): Pr
   // The 19 events through PR 44 are immutable evidence, independently pinned from
   // commit 9f7158b at
   // .agents/pm/history/pm-ado-5w3m.jsonl.
-  // Hash raw bytes: SDK validation and latest-value checks cannot prove that an
+  // Hash LF checkout bytes: SDK validation and latest-value checks cannot prove that an
   // older event was never rewritten. Later corrective/appended events are allowed.
-  const priorBytes = readFileSync(historyPath).subarray(0, 31_248);
+  const priorBytes = lfBytes(readFileSync(historyPath)).subarray(0, 31_248);
   assert.equal(priorBytes.length, 31_248, "PR-44 history must not be truncated");
   assert.equal(createHash("sha256").update(priorBytes).digest("hex"),
     "46de7573d99a475f4c74f09767231412fed43e6c96299854a5d614a2c6f3d170",

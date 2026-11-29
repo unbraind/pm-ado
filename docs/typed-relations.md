@@ -88,10 +88,14 @@ propagated; when a peer changed the item during that failed write, the native
 write fence can instead raise its `NativeHistoryConflict`, so callers must not
 rely on the original error identity in that case. No automatic restoration or
 compensation is dispatched. Completed endpoints remain tracked and a fresh
-import re-reads the tracker and finishes only the missing endpoints, but
-callers must fetch a fresh expanded remote snapshot before retrying: the
-remote parent or the planned endpoints may have changed since the earlier
-attempt. Successful dependency additions remain additive.
+import re-reads the tracker.
+
+After a failed import, stop before exporting. Fetch a fresh expanded remote
+snapshot and run `importRelations` again. Only after that import succeeds,
+call `exportRelations` with the reconciled snapshot and use its revision for
+any PATCH. If a peer moved a child to a different parent, planning an export
+from the partially updated tracker can undo that move even with a fresh revision.
+Successful dependency additions remain additive.
 Each SDK mutation still applies its own locking and hierarchy checks; the
 whole multi-item import is not a single transaction against concurrent writers.
 
@@ -138,11 +142,15 @@ imports, rebuilt the package successfully, and failed on behavioral assertions:
   the SDK rejected the cycle eventually, but one parent mutation had already
   entered the tracker history.
 
-To repeat the mapping and preflight checks with portable grouping, run
-`npm run build` followed by
-`node --test --test-concurrency=2 --test-name-pattern="duplicate mapping" test/ado.test.ts`,
-`node --test --test-concurrency=2 --test-name-pattern="export removes stale" test/ado.test.ts` and
-`node --test --test-concurrency=2 --test-name-pattern="batch hierarchy preflight" test/ado.test.ts`.
+To repeat the mapping and preflight checks, run
+
+```sh
+npm run build
+node --test --test-concurrency=2 --test-name-pattern="duplicate mapping" test/ado.test.ts
+node --test --test-concurrency=2 --test-name-pattern="export removes stale" test/ado.test.ts
+node --test --test-concurrency=2 --test-name-pattern="batch hierarchy preflight" test/ado.test.ts
+```
+
 After restoring the implementation, the combined pattern passed all three tests.
 
 

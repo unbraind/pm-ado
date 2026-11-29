@@ -34,7 +34,17 @@ For a release check, install the candidate tarball in place of `pm-ado` in the
 npm or Bun install command above and pin `@unbrained/pm-cli@<host-version>`.
 After publication, repeat in a fresh project with `pm-ado@<published-version>`
 and the same host. A successful project install lists all ten `ado` commands.
-Strict health reports a legacy handler warning for each affected command.
+Strict health must then exit 0 with zero warnings. These verdict fields have
+the same values in JSON and TOON.
+
+```toon
+ok: true
+warning_count: 0
+warnings_truncated: false
+```
+
+With `pm-ado@2026.11.25`, installation succeeds but strict health exits 1
+and lists a legacy handler warning for each of the ten commands.
 
 ### Daily release
 

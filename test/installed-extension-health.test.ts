@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -9,6 +9,14 @@ import { testTime } from "./support/time.ts";
 
 const repo = resolve(import.meta.dirname, "..");
 const cli = join(repo, "node_modules/@unbrained/pm-cli/dist/cli.js");
+
+test("the install guide gives the passing strict health verdict", () => {
+  const readme = readFileSync(join(repo, "README.md"), "utf8");
+  const guide = readme.split("### Daily release")[0]!;
+  const sample = /^```toon\n([\s\S]*?)\n```$/mu.exec(guide);
+  assert.ok(sample, "the install guide should show the successful strict health verdict");
+  assert.deepEqual(decodeToon(sample[1]!), { ok: true, warning_count: 0, warnings_truncated: false });
+});
 
 test("the packed project extension passes strict health without git", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "ado-extension-health-"));

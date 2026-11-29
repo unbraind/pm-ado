@@ -46,14 +46,18 @@ const custom = { "Custom.Checks": "verifies" } as const;
 const remote = await client.getWorkItems([...identities.keys()]);
 const imported = await importRelations(remote, config.orgUrl, identities, pm, custom);
 
+const plans = [];
 for (const item of remote) {
   const plan = await exportRelations(item, config.orgUrl, identities, pm, custom);
-  // Surface imported.unmapped, plan.unmapped and plan.unmappedLocal to the operator.
-  if (plan.operations.length > 0) {
-    await client.updateWorkItem(item.id, item.rev, {}, plan.operations);
-  }
+  plans.push({ id: item.id, rev: item.rev, ...plan });
 }
 ```
+
+Review `imported.unmapped` and each plan's operations, `unmapped` and
+`unmappedLocal` before writing to Azure. Confirm that each proposed addition
+or removal reflects the intended state, including inverse links on other
+work items. Apply an approved, nonempty plan with
+`client.updateWorkItem(plan.id, plan.rev, {}, plan.operations)`.
 
 Custom names must contain only letters, digits, dots, underscores and hyphens;
 they cannot override built-in names. Supported SDK aliases normalize to their
@@ -90,14 +94,8 @@ rely on the original error identity in that case. No automatic restoration or
 compensation is dispatched. Completed endpoints remain tracked and a fresh
 import re-reads the tracker.
 
-After a failed import, stop before exporting. Fetch a fresh expanded remote
-snapshot and run `importRelations` again. Only after that import succeeds,
-call `exportRelations` with the reconciled snapshot and use its revision for
-any PATCH. If a peer moved a child to a different parent, planning an export
-from the partially updated tracker can undo that move even with a fresh revision.
-Successful dependency additions remain additive.
-Each SDK mutation still applies its own locking and hierarchy checks; the
-whole multi-item import is not a single transaction against concurrent writers.
+Each SDK mutation still applies its own locking and hierarchy checks. A
+multi-item import can therefore make partial progress under concurrent writes.
 
 Export requires the revision-bearing remote snapshot with `relations` expanded.
 It removes stale recognized links, retains surviving annotations, removes
@@ -113,6 +111,27 @@ translated. Callers must inspect the returned diagnostics to assess completeness
 operations behind its leading `test /rev`. A stale revision rejects the whole
 patch; a diagnostic re-read does not replay it. Empty plans require no write.
 
+## Recovering after a failed import
+
+1. Stop export for the affected links. Fetch a fresh expanded remote snapshot
+   and retry `importRelations` to pick up the links that are still present,
+   including a parent's replacement after a remote move. If the retry fails,
+   keep export paused.
+2. Compare the current tracker and remote relations before dispatching any
+   export PATCH. A successful retry preserves local links that are absent
+   remotely. A parent or dependency deleted by a peer can therefore remain
+   local, and an export with the current revision can recreate it. Check both
+   ends of a link, including any inverse operation. Use prior observations and
+   current intent to distinguish an intentional local addition from a stale
+   copy of a remote link.
+3. Keep export paused for affected links until the discrepancy is resolved.
+   When the remote deletion is authoritative, explicitly clear the stale
+   local parent or remove the stale dependency with its matching provenance.
+   Preserve unrelated links. Re-read both sides and re-plan before applying
+   only the operations that reflect the resolved export intent. Leave the
+   whole plan paused if any operation still depends on an unresolved
+   discrepancy or an incomplete view of either endpoint.
+
 ## Offline acceptance
 
 `test/ado.test.ts` uses the repository's scripted and stateful HTTP fixture
@@ -120,6 +139,8 @@ pattern and real disposable SDK trackers. It exercises both source and built
 `dist/index.js`: standard and custom round-trips, same-target reference
 provenance, no-op re-sync/history, unknown retention, reciprocal endpoints,
 cycle refusal, valid reparenting, stale-link removal and revision conflicts.
+Recovery tests cover remote moves and deletions after partial import, including
+export plans at both endpoints of deleted links.
 No test uses an Azure DevOps service or real credentials.
 
 Run `npm run build && npm run build:test && node --test test/ado.test.ts`.
@@ -180,13 +201,15 @@ After each historical revert, the fix was restored and the package rebuilt.
 Those tests selected the then-current parent-update and failed-compensation
 cases, which have since been replaced by forward-only failure coverage.
 
-The current combined regression command checks parent-update failure and
+The current combined regression command checks partial-import recovery and
 inverse mapping independently against both source and built exports:
 
 ```sh
 npm run build && npm run build:test && node --test --test-concurrency=2 --test-name-pattern="forward-only relation failure|ambiguous custom inverse" test/ado.test.ts
 ```
 
-The forward-only test injects a failure on the second parent update, requires
-that the first parent stays durable with no restoration call, and verifies that
-a fresh import finishes only the remaining endpoint in a real non-git tracker.
+The forward-only tests cover durable progress after a second write fails. A
+fresh import completes the remaining endpoint when the remote links stay
+unchanged and follows a remote reparenting. When a remote link is deleted, the
+tests show that export can recreate it even after the retry and that accepting
+the deletion locally before re-planning leaves no export operations.

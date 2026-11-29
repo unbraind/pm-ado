@@ -1,0 +1,13 @@
+id: pm-ado-f6ri
+title: Track the shared release diagnostic for strict health after Bun installation
+description: The shared verify_bun job reported a mirror/install failure after pm-ado 2026.11.25 installed and activated successfully. Its strict health step exited 1 on ten command registration warnings. The shared workflow owner already tracks distinguishing install failures from post-install acceptance in pm-ops issue 304.
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-ops#304"
+created_at: "2026-11-29T09:02:31.953Z"
+updated_at: "2026-11-29T09:02:31.953Z"
+author: codex-agent
+acceptance_criteria: The pm-ops workflow reports the failing stage when a published extension installs and activates but fails strict health.
+github_url: "https://github.com/unbraind/pm-ops/issues/304"
+body: ""

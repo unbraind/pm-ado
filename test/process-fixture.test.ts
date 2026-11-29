@@ -283,8 +283,8 @@ function shellWords(command: string): string[] {
   let at = 0;
   const words: string[] = [];
   const bare = /[\p{L}\p{N}_./:+,=-]+/uy;
-  // POSIX consumes a doubled backslash inside quotes where Windows may preserve both.
-  const quoted = /"((?:[^"\\$`%!\x00-\x1f]|\\[^\\$`%!\x00-\x1f])*)"/uy;
+  // Quote boundaries must agree in POSIX shells and cmd.exe. Keep regex escapes such as \d.
+  const quoted = /"((?:[^"\\$`%!\x00-\x1f]|\\[^"\\$`%!\x00-\x1f])*)"/uy;
   while (at < command.length) {
     if (command[at] === " " || command[at] === "\t") {
       at++;
@@ -296,7 +296,7 @@ function shellWords(command: string): string[] {
     rule.lastIndex = at;
     const word = rule.exec(command);
     assert.ok(word, `unsupported or incomplete shell word at offset ${at}`);
-    const value = rule === bare ? word[0] : word[1].replaceAll('\\"', '"');
+    const value = rule === bare ? word[0] : word[1];
     words.push(attached ? selectorFlag + "=" + value : value);
     at = rule.lastIndex;
     assert.ok(at === command.length || command[at] === " " || command[at] === "\t",
@@ -348,11 +348,31 @@ test("linked selector shell-word corpus", async (t) => {
     for (const separator of ["=", " "]) for (const value of values)
       assert.throws(() => testNamePatterns(`node --test --test-name-pattern${separator}${value}`), value);
   });
+  await t.test("escaped quotes are refused in every shell word position", () => {
+    const escapedQuote = String.raw`\"`;
+    const word = "left and right";
+    for (let offset = 0; offset <= word.length; offset++) {
+      const value = '"' + word.slice(0, offset) + escapedQuote + word.slice(offset) + '"';
+      for (const input of [value, selectorFlag + "=" + value, selectorFlag + " " + value]) {
+        assert.throws(() => shellWords(input), input);
+      }
+    }
+    // Quotes must never hide an operator that cmd.exe reads outside the quoted word.
+    for (const operator of ["&", "&&", "|", "||", "<", ">", "^", "(", ")"]) {
+      const value = '"left' + escapedQuote + operator + escapedQuote + 'right"';
+      for (const separator of ["=", " "]) {
+        const command = "node --test " + selectorFlag + separator + value + " test/example.test.ts";
+        assert.throws(() => testNamePatterns(command), command);
+      }
+    }
+  });
   await t.test("exact selector values", () => {
+    const literalQuotes = String.raw`a\d and \x22b\x22 [c]`;
     for (const separator of ["=", " "]) for (const [word, expected] of [
       ["round-8", "round-8"], ['"^round-9"', "^round-9"], ['"two words"', "two words"],
-      ['"a|b"', "a|b"], ['"a\\d"', "a\\d"], ['"a\\d and \\"b\\" [c]"', 'a\\d and "b" [c]'],
+      ['"a|b"', "a|b"], ['"a\\d"', "a\\d"], [`"${literalQuotes}"`, literalQuotes],
     ]) assert.deepEqual(testNamePatterns(`node --test --test-name-pattern${separator}${word}`), [expected]);
+    assert.match('a1 and "b" c', new RegExp(literalQuotes, "u"));
   });
   for (const command of [
     'node --test --test-name-pattern=a --test-name-pattern',

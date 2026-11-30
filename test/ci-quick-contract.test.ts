@@ -5,7 +5,10 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import { caller } from "./helpers/release-caller.ts";
 
-const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
+const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+  scripts: Record<string, string>;
+  coverageGate: { thresholds: Record<string, number> };
+};
 
 /** Expand package script calls so adding coverage through an alias cannot evade the hosted contract. */
 function commands(name: string, ancestors: readonly string[] = [], scripts = manifest.scripts): string[] {
@@ -44,12 +47,13 @@ test("hosted Node 26 runs the package test suite once without either coverage pa
 
 test("CI Deep uses full model depth and Daily Release runs quick-depth npm and Bun coverage", () => {
   assert.ok(commands("release:check").some((command) => command.includes("scripts/coverage-gate.ts")));
+  assert.deepEqual(manifest.coverageGate.thresholds, { statements: 100, lines: 100, branches: 100, functions: 100 });
   assert.equal(manifest.scripts.prepublishOnly, "npm run release:check");
   const deep = parse(readFileSync(new URL("../.github/workflows/ci-deep.yml", import.meta.url), "utf8"));
   assert.equal(deep.jobs.deep.env.PM_TEST_DEPTH, "full");
   assert.ok(deep.jobs.deep.steps.some((step: { run?: string }) => step.run?.includes("npm run release:check")));
   assert.equal(caller.jobs.release.with["verify-script"], "release:check:quick");
-  assert.equal(manifest.scripts["release:check:quick"], "PM_TEST_DEPTH=quick npm run release:check");
+  assert.equal(manifest.scripts["release:check:quick"], "node scripts/quick-release-check.ts");
 });
 
 test("release attestation explicitly runs the live workflow-source contracts", () => {

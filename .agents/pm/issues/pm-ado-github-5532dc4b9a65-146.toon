@@ -6,8 +6,24 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#146","github_author:unbraind"
 created_at: "2026-11-29T14:37:29Z"
-updated_at: "2026-11-29T14:37:46.233Z"
+updated_at: "2026-11-30T22:37:52.865Z"
 author: pm-github
+comments[4]{created_at,author,text}:
+  "2026-11-30T22:02:41.748Z",codex-agent,"Reproduced from the current package script in a non-git directory with a small release:check probe. Default POSIX npm reached the probe with quick depth and returned its exit code 23. A cmd.exe first-word simulation under npm tried to resolve PM_TEST_DEPTH=quick as the command, returned ENOENT and never reached the probe. npm documents cmd.exe as the Windows default. Native Windows execution is unavailable on this host. The fix will reuse the existing release gate and exercise launcher arguments, depth and status without running the gate locally."
+  "2026-11-30T22:13:48.919Z",codex-agent,"The launcher scopes quick depth to its own process tree, calls the existing release:check through npm or Bun with an argv array, and inherits stdout, stderr and the numeric exit status. Windows CI runs the same four entry-point probes against a stand-in gate. The release-duration link now uses npm run release:check:quick with its existing 10800-second timeout. Coverage and packed-install diagnostic links are tracked separately in GitHub issue #151."
+  "2026-11-30T22:15:37.133Z",codex-agent,"Revert proof in a disposable copy using the named test files: the original package manifest failed the quick CI contract and lost the npm probe flag. Removing the quick depth assignment exposed inherited full depth in all four probes. Removing argv forwarding failed npm and Bun probes and the empty/quoted argv test. Replacing the returned status with zero failed the npm 23 and Bun 27 assertions. Changing the Daily Release selector to release:check or changing the branch threshold from 100 to 99 each failed the CI contract. Restored source passed 10/10 at the Node 22.18.0 engine floor with npm 10.9.3 and Bun 1.4.5. A busy-host npx timeout in the first restoration run was resolved by giving each small probe a 60-second timeout."
+  "2026-11-30T22:37:24.524Z",codex-agent,"Targeted local gates: the two named launcher and CI contract files passed 10/10 directly at the Node 22.18.0 floor and 10/10 through pm test --run --progress on Node 24. The manifest, API, SDK-adoption, release-approval, release-workflow and release-date files passed 48 assertions. The packed-install file first timed out installing the published 2026.10.25 PM host before installing pm-ado, then passed all 15 assertions on Node 26.13.0 with PM_TEST_TIME_SCALE=2. The process fixture file passed 20 assertions and its overlapping-directory race passed on isolated rerun, accounting for all 21. Typecheck, test compilation, docstring lint (142 declarations across 21 files), whitespace and both tracker output formats passed. The full npm and Bun release gates and coverage remain assigned to CI."
+files[6]{path,scope}:
+  .agents/pm/issues/pm-ado-release-duration.toon,project
+  .github/workflows/ci.yml,project
+  package.json,project
+  scripts/quick-release-check.ts,project
+  test/ci-quick-contract.test.ts,project
+  test/quick-release-check.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/ci-quick-contract.test.ts test/quick-release-check.test.ts,project,codex-agent,"2026-11-30T22:13:25.778Z",local_mutation,fix/portable-quick-verifier-env
+docs[1]{path,scope}:
+  docs/ci-tiers.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-11-29T14:37:29Z"

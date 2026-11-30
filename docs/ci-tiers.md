@@ -9,8 +9,11 @@ Bun is preinstalled and its version is logged.
 
 Daily Release prepares at 03:23 UTC and reconciles release intent hourly at
 minute 41. The pinned pm-ops caller uses `release:check:quick` for preparation
-with npm and Bun. The script selects the quick model depth for the complete
-release gate. Publication verifies the merged tree against the prepared artifact.
+with npm and Bun. Run it from a checkout with `npm run release:check:quick` or
+`bun run release:check:quick`. The launcher selects quick model depth for the
+complete release gate, including when npm uses the default Windows shell. The
+Windows CI job runs a small release probe through the same launcher.
+Publication verifies the merged tree against the prepared artifact.
 Ordinary workflow tests exercise the local caller. The publish attestation gate
 also checks the immutable upstream workflow source.
 

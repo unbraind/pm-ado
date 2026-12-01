@@ -61,8 +61,8 @@
     "@unbrained/pm-cli": "2026.11.27",
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-instrument": "6.0.3",
-    "pm-changelog": "2026.11.24",
-    "pm-ops": "2026.11.24",
+    "pm-changelog": "2026.11.27",
+    "pm-ops": "2026.11.27",
     "typescript": "7.0.2",
     "yaml": "2.9.1"
   },

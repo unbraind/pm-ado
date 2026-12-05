@@ -3,13 +3,14 @@ import { workflowGlobalNpmInstalls } from './global-npm-guard.ts';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { caller, callerSource, releaseCallerPolicy } from './helpers/release-caller.ts';
+import { approvedReleaseRefs, caller, callerSource, releaseCallerPolicy } from './helpers/release-caller.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 test('daily and manual release triggers remain available', () => {
   assert.deepEqual(caller.on.schedule, [{ cron: '23 3 * * *' }, { cron: '41 * * * *' }]);
   assert.deepEqual(caller.on.workflow_dispatch.inputs, {
+    'publication-commit': { description: 'Protected merge SHA supplied by automated tag continuation', type: 'string', required: false },
     'retire-unpublished': { description: 'Retire only owned untouched unpublished intent', type: 'boolean', default: false },
   });
   const inputs = caller.jobs.release.with;
@@ -17,8 +18,8 @@ test('daily and manual release triggers remain available', () => {
   assert.equal(inputs['retire-unpublished'], "${{ github.event_name == 'workflow_dispatch' && inputs.retire-unpublished == true }}");
 });
 
-test('the caller requires owner approval on main', () => {
-  assert.equal(caller.jobs.release.with['release-enabled'], "${{ github.ref == 'refs/heads/main' && vars.PM_RELEASE_APPROVED == 'true' }}");
+test('the caller requires owner approval for both main and release-tag continuations', () => {
+  assert.equal(caller.jobs.release.with['release-enabled'], approvedReleaseRefs);
 });
 
 test('the README puts npm trusted publisher setup before owner approval', () => {
@@ -26,7 +27,7 @@ test('the README puts npm trusted publisher setup before owner approval', () => 
   const release = readme.split(/^#{1,3} /mu).find(section => section.startsWith('Daily release\n'))?.replace(/\s+/gu, ' ') ?? '';
   assert.match(release, /Configure the npm trusted publisher for `unbraind\/pm-ado` with workflow file `release\.yml` and allow direct `npm publish`\. Then set the `PM_RELEASE_APPROVED` repository variable to `true`/u);
   assert.match(release, /stops at its OIDC preflight if the publisher is missing/u);
-  assert.match(release, /The variable only enables Daily Release on `main`\. npm publisher authorization is configured in npm/u);
+  assert.match(release, /Approval allows new releases only on `main` and lets the release bot continue an approved publication on its version tag\. npm publisher authorization is configured in npm/u);
 });
 
 test('no workflow replaces the shared global npm installation', () => {

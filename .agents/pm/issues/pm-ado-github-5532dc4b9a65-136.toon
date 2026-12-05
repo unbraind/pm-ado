@@ -1,13 +1,16 @@
 id: pm-ado-github-5532dc4b9a65-136
 title: Published pm-ado 2026.11.25 registers legacy handler aliases that fail strict PM CLI verification
-description: "GH issue #136: https://github.com/unbraind/pm-ado/issues/136 · author @unbraind · created 2026-11-25T19:42:52Z · updated 2026-11-25T19:42:52Z"
+description: "GH issue #136: https://github.com/unbraind/pm-ado/issues/136 · author @unbraind · state reason completed · created 2026-11-25T19:42:52Z · updated 2026-11-29T09:50:09Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#136","github_author:unbraind"
 created_at: "2026-11-25T19:42:52Z"
-updated_at: "2026-11-29T09:19:28.533Z"
+updated_at: "2026-12-05T09:08:09.925Z"
+closed_at: "2026-11-29T09:50:09Z"
+completed_at: "2026-11-29T09:50:09Z"
 author: pm-github
+release: v2026.11.29
 comments[10]{created_at,author,text}:
   "2026-11-29T08:58:24.580Z",codex-agent,Reproduced with the registry pm-ado 2026.11.25 tarball and current pm-cli 2026.11.28 before edits. Installation and project activation succeeded with all ten command paths. Node and native Bun each exited 1 at strict full health with exactly ten legacy handler alias warnings. Main already contains the eight registration key changes from PR 138. Verify the corrected publication and extend the packed acceptance test to cover both output formats.
   "2026-11-29T09:01:17.236Z",codex-agent,"Preserved the two importer-created files from the gated sync and confirmed a targeted import found an exact match. PR 138 changed only the registration keys; command names, descriptions, flags, examples and callbacks compare identically to the previous release. The shared Daily Release diagnostic already has an owning follow-up at https://github.com/unbraind/pm-ops/issues/304."
@@ -25,14 +28,15 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/installed-extension-health.test.ts,project,codex-agent,"2026-11-29T09:01:11.937Z",local_mutation,fix/registration-without-legacy-handler-aliases
 docs[1]{path,scope}:
   README.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-11-29T09:50:09Z; closing PR https://github.com/unbraind/pm-ado/pull/144 (\"Verify strict health for packed and published pm-ado commands\")"
+github_close_reason: "Closed on GitHub as completed on 2026-11-29T09:50:09Z; closing PR https://github.com/unbraind/pm-ado/pull/144 (\"Verify strict health for packed and published pm-ado commands\")"
+github_closed_at: "2026-11-29T09:50:09Z"
 github_created_at: "2026-11-25T19:42:52Z"
 github_link_only: false
 github_number: 136
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-11-25T19:42:52Z"
+github_release: v2026.11.29
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-11-29T09:50:09Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/136"
 body: "`pm-ado@2026.11.25` was published and tagged at `7bd012fb08ba5a83683077913dd9220424e2f969` ([release](https://github.com/unbraind/pm-ado/releases/tag/v2026.11.25)). In the [post-publication Bun verification job](https://github.com/unbraind/pm-ado/actions/runs/45686506926/job/139462793476), Bun installed the exact package and `@unbrained/pm-cli@2026.11.24`. The subsequent strict extension compatibility check exited 1 with `extension_command_definition_legacy_handler_alias` for ten commands, including `ado import`, `ado export`, `ado sync`, and `ado validate`. The job summary labels this a Bun-install verification failure, but resolution and installation succeeded. [Exact source](https://github.com/unbraind/pm-ado/blob/7bd012fb08ba5a83683077913dd9220424e2f969/index.ts#L1154-L1250) still uses `handler`. This proves strict extension health fails; it does not establish failure of individual commands or a live Azure DevOps operation.\n\nAcceptance: use the canonical SDK command definitions for all affected commands, preserving names/metadata/behavior; verify strict health on a candidate pack with the intended host in a disposable tracker before publishing, without ADO credentials or operations; distinguish install errors from post-install compatibility failures; verify the corrected published artifact with the same strict check."

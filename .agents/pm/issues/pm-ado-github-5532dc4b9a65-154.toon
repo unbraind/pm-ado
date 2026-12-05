@@ -1,0 +1,21 @@
+id: pm-ado-github-5532dc4b9a65-154
+title: Adapt the empty-release fixture to pm-changelog's pending-only check contract
+description: "GH issue #154: https://github.com/unbraind/pm-ado/issues/154 · author @unbraind · created 2026-12-01T12:02:19Z · updated 2026-12-01T12:02:43Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ado#154","github_author:unbraind"
+created_at: "2026-12-01T12:02:19Z"
+updated_at: "2026-12-05T09:08:10.575Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T12:02:19Z"
+github_link_only: false
+github_number: 154
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T12:02:43Z"
+github_url: "https://github.com/unbraind/pm-ado/issues/154"
+body: "[Toolchain PR #153](https://github.com/unbraind/pm-ado/pull/153) at `ae162b288da45b2b2b8466d7f1bade48fdd9d80e` fails the existing `test/release-workflow.test.ts` case “changelog:check keeps a prepared empty dated release stable after tagging and detects a real pending item” on [Node 22](https://github.com/unbraind/pm-ado/actions/runs/46628141394/job/142575219238) and [Node 26](https://github.com/unbraind/pm-ado/actions/runs/46628141394/job/142575219113). The fixture creates a pending item then expects rejection with exit 1; the updated generator exits 0.\n\nOn Linux Node 24.22.3, the same single test passed with the base lockfile and failed with the candidate lockfile. Keeping the candidate checkout and changing only which installed changelog binary the fixture invokes, from 2026.11.27 to 2026.11.24, restored the pass. On the exact candidate dependencies, adding `--check-pending` to the fixture's check calls also passed. [Changelog #386](https://github.com/unbraind/pm-changelog/pull/386) explicitly made Unreleased-only drift advisory by default and retained strict checking behind `--check-pending`.\n\nUpdate the fixture to assert both contracts: default check leaves the file unchanged and reports `pending_only` with exit 0; strict check rejects the same pending change with exit 1 and leaves the file unchanged. The prepared empty dated release should still pass before and after tagging, and genuine versioned drift should still fail. This is a consumer test/gate mismatch, not a claim that the generator loses the pending item or that published ADO is broken. The earlier [#90](https://github.com/unbraind/pm-ado/issues/90) addressed generated empty-section drift; retain its coverage.\n\n---\n\n### GitHub comments (1)\n\n> **@coderabbitai[bot]** (2026-12-01T12:02:43Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-ado#131 - Adopt the shared Daily Release and fix recovery validation [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!"

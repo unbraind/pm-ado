@@ -50,8 +50,9 @@ and lists a legacy handler warning for each of the ten commands.
 
 Configure the npm trusted publisher for `unbraind/pm-ado` with workflow file
 `release.yml` and allow direct `npm publish`. Then set the `PM_RELEASE_APPROVED`
-repository variable to `true`. The variable only enables Daily Release on
-`main`. npm publisher authorization is configured in npm, and the pinned
+repository variable to `true`. Approval allows new releases only on `main` and
+lets the release bot continue an approved publication on its version tag.
+npm publisher authorization is configured in npm, and the pinned
 workflow stops at its OIDC preflight if the publisher is missing.
 [npm trusted publishing setup](https://docs.npmjs.com/trusted-publishers/#configuring-trusted-publishing)
 

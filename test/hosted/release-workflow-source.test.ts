@@ -1,12 +1,13 @@
 /** Compare public release authority with the live, immutable workflow during attestation. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { report, verify } from "pm-ops/attestation";
 import { inspectReleaseCaller, isPmOpsOffline } from "pm-ops/release-caller";
 import { parse } from "yaml";
-import { caller, callerSource, releaseCallerPolicy } from "../helpers/release-caller.ts";
+import { approvedReleaseRefs, caller, callerSource, releaseCallerPolicy } from "../helpers/release-caller.ts";
 import { workflowGlobalNpmInstalls } from "../global-npm-guard.ts";
 import { fetchPinnedWorkflowSource } from "../helpers/pinned-workflow-source.ts";
 
@@ -139,15 +140,20 @@ test("the release job effectively holds id-token: write, and no comment can stan
 test("reconciliation resumes the exact candidate before admitting preparation or publication", async () => {
   const { jobs } = await canonicalRelease();
   const probe = releaseStep(jobs.reconcile, "Reconcile durable release intent");
-  assert.equal(probe.run, 'node "$CONTINUATION_SCRIPT" probe');
+  assert.match(executable(probe.run), /^node "\$CONTINUATION_SCRIPT" probe \|\| \{\n +echo "::error::[^"\n]+"\n +exit 1\n\}\s*$/u);
   assert.match(jobs.prepare.if, /needs\.reconcile\.outputs\.pending == 'false'/u);
   const approval = releaseStep(jobs.reconcile, "Approve currently waiting release CI once");
   assert.equal(approval.if, "steps.probe.outputs.action == 'pending'");
   assert.equal(approval.env?.RELEASE_COMMIT, "${{ steps.probe.outputs.headSha }}");
   assert.match(approval.run, /^node "\$CONTINUATION_SCRIPT" approve$/mu);
   const request = releaseStep(jobs.request, "Merge release metadata through protected PR");
-  assert.match(request.run, /node "\$CONTINUATION_SCRIPT" request/u);
-  assert.doesNotMatch(executable(request.run), /awaiting_approval|\bsleep\b/u);
+  assert.match(request.run, /node "\$CONTINUATION_SCRIPT" record-request$/mu);
+  assert.match(request.run, /node "\$CONTINUATION_SCRIPT" stage-refresh$/mu);
+  const protectedSquash = releaseStep(jobs.request, "Request protected squash for verified candidate");
+  assert.ok(jobs.request.steps.findIndex(step => step.name === request.name) < jobs.request.steps.findIndex(step => step.name === protectedSquash.name));
+  assert.equal(protectedSquash.env?.RELEASE_TRANSITION, "${{ steps.release_pr.outputs.transition }}");
+  assert.match(executable(protectedSquash.run), /^case "\$RELEASE_TRANSITION" in\n +request\|finish-refresh\) node "\$CONTINUATION_SCRIPT" "\$RELEASE_TRANSITION" ;;\n +\*\) exit 1 ;;\nesac$/mu);
+  for (const step of [request, protectedSquash]) assert.doesNotMatch(executable(step.run), /awaiting_approval|\bsleep\b/u);
   const verify = releaseStep(jobs.release, "Revalidate trusted merged candidate");
   assert.equal(verify.run, 'node "$CONTINUATION_SCRIPT" verify');
   const steps = jobs.release.steps;
@@ -284,9 +290,17 @@ test("publication is proven possible before any remote release mutation", async 
     assert.doesNotMatch(step, /exchange\/package\/\$\{pkg_name\}|encodeURIComponent/u);
     assert.match(step, /replace\('\/', '%2f'\)/u);
     const curls = (step.match(/curl\b/gu) ?? []).length;
-    assert.equal(curls, 2);
+    assert.equal(curls, 3);
     assert.equal((step.match(/--max-time\b/gu) ?? []).length, curls);
     assert.equal((step.match(/if ! \w+="\$\(curl\b/gu) ?? []).length, curls);
+    const publicLookup = step.match(/^ +if ! public_status="\$\(curl[^\n]*\\\n[^\n]*$/mu)?.[0];
+    assert.ok(publicLookup);
+    assert.match(publicLookup, /curl -q .*--globoff.*\n\s+-- "https:\/\/registry\.npmjs\.org\/\$\{pkg_path\}"/u);
+    assert.doesNotMatch(publicLookup, /Authorization|id_token/u);
+    const notFound = step.indexOf('if [ "${status}" = "404" ]; then');
+    assert.ok(notFound >= 0 && step.indexOf(publicLookup) > notFound);
+    assert.equal((step.match(/\bexit 0\b/gu) ?? []).length, 1);
+    assert.match(step, /^if \[ "\$\{status\}" -ge 200 \] && \[ "\$\{status\}" -lt 300 \]; then\n(?: +echo [^\n]+\n){2} +exit 0\nfi$/mu);
     assert.match(step, /status="000"/u);
     assert.match(step, /-ge 500/u);
     assert.match(step, /"429"/u);
@@ -309,6 +323,7 @@ test("publication is proven possible before any remote release mutation", async 
 
 test("the release workflow generates the changelog only through the package scripts", async () => {
   const { jobs, on } = await canonicalRelease();
+  const { scripts } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
   for (const [input, script, variable] of [
     ["changelog-script", "changelog:full", "CHANGELOG_SCRIPT"],
     ["changelog-check-script", "changelog:check", "CHANGELOG_CHECK_SCRIPT"],
@@ -316,21 +331,31 @@ test("the release workflow generates the changelog only through the package scri
   ]) {
     assert.equal(caller.jobs.release.with[input] ?? on.workflow_call.inputs[input].default, script);
     assert.equal(jobs.prepare.env[variable], "$" + "{{ inputs." + input + " }}");
+    assert.match(scripts[script], /(?:^|\s)--include-empty(?=\s|$)/u);
   }
   const step = executable(releaseStep(jobs.prepare, "Generate changelog and release notes").run);
   assert.doesNotMatch(step, /\bpm-changelog\b/u);
-  assert.match(step, /^\s*npm run "\$CHANGELOG_SCRIPT" -- --include-empty$/mu);
-  assert.match(step, /^\s*npm run "\$CHANGELOG_CHECK_SCRIPT" -- --include-empty$/mu);
-  assert.match(step, /^\s*npm run --silent "\$NOTES_SCRIPT" -- --include-empty > "\$RUNNER_TEMP\/RELEASE_NOTES\.md"$/mu);
+  assert.match(step, /^ +verify_lifecycle\n +npm run "\$CHANGELOG_SCRIPT"\n +verify_lifecycle\n +npm run "\$CHANGELOG_CHECK_SCRIPT"\n +verify_lifecycle\n +npm run --silent "\$NOTES_SCRIPT" > "\$RUNNER_TEMP\/RELEASE_NOTES\.md"\n +verify_lifecycle$/mu);
+  assert.match(step, /^\[\[ -s "\$RUNNER_TEMP\/RELEASE_NOTES\.md" \]\]$/mu);
 });
 
-test('every release preparation and publication job requires owner approval on main', async () => {
-  assert.equal(caller.jobs.release.with['release-enabled'], "${{ github.ref == 'refs/heads/main' && vars.PM_RELEASE_APPROVED == 'true' }}");
+test('release preparation stays on approved main and only the release bot can continue from a tag', async () => {
+  assert.equal(caller.jobs.release.with['release-enabled'], approvedReleaseRefs);
   const { jobs } = await canonicalRelease();
-  for (const name of ['reconcile', 'prepare', 'request', 'release', 'recover']) {
+  for (const name of ['check_resume_heading', 'resume_merged', 'prepare', 'request', 'resume_refresh', 'recover']) {
     const condition = jobs[name].if;
     assert.match(condition, /^inputs\.release-enabled && github\.ref == 'refs\/heads\/main'(?: && |$)/u, name);
     assert.doesNotMatch(condition, /\|\|/u, name);
+  }
+  const botTag = "(github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && !inputs.retire-unpublished && startsWith(github.ref, 'refs/tags/v'))";
+  assert.equal(jobs.reconcile.if, `((inputs.release-enabled && github.ref == 'refs/heads/main') || ${botTag})`);
+  const requireApproval = releaseStep(jobs.reconcile, "Require caller approval for tag continuation");
+  assert.equal(requireApproval.if, "${{ !inputs.release-enabled }}");
+  assert.match(executable(requireApproval.run), /\nexit 1\s*$/u);
+  assert.equal(jobs.reconcile.steps[0]?.name, requireApproval.name);
+  assert.equal(jobs.release.if, `inputs.release-enabled && (github.ref == 'refs/heads/main' || ${botTag}) && contains(fromJSON('["publish","recover","complete"]'), needs.reconcile.outputs.action)`);
+  for (const job of [jobs.reconcile, jobs.release]) {
+    assert.equal(job.env.PUBLICATION_COMMIT, "${{ github.event.inputs.publication-commit }}");
   }
 });
 

@@ -6,7 +6,7 @@ import { parse } from "yaml";
 interface ReleaseCaller {
   on: {
     schedule: { cron: string }[];
-    workflow_dispatch: { inputs: Record<string, { type: string; default: boolean; description: string }> };
+    workflow_dispatch: { inputs: Record<string, { type: string; default?: boolean; required?: boolean; description: string }> };
   };
   permissions: Record<string, string>;
   jobs: { release: { uses: string; permissions: Record<string, string>; with: Record<string, string> } };
@@ -14,6 +14,7 @@ interface ReleaseCaller {
 
 export const callerSource = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
 export const caller = parse(callerSource) as ReleaseCaller;
+export const approvedReleaseRefs = "${{ vars.PM_RELEASE_APPROVED == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}";
 
 /** Check the caller shape without depending on a live GitHub tag lookup. */
 export function releaseCallerPolicy(): ReturnType<typeof inspectReleaseCaller> {

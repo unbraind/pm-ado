@@ -40,7 +40,7 @@ test("every changelog generator agrees on empty releases", () => {
   }
 });
 
-test("changelog:check keeps a prepared empty dated release stable after tagging and detects a real pending item", async (t) => {
+test("changelog:check keeps an empty dated release stable, advises on pending drift, and rejects dated drift", async (t) => {
   const { root, cleanup } = fixtureDirectory("ado-empty-release-");
   t.after(cleanup);
   const { scripts } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { scripts: Record<string, string> };
@@ -57,7 +57,9 @@ test("changelog:check keeps a prepared empty dated release stable after tagging 
   const options = { cwd: root, env, timeout: 60_000 };
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
   /** Exercise the actual project scripts using the installed package binaries. */
-  const changelog = (name: string) => runCommand(npm, ["run", name], { ...options, shell: process.platform === "win32" });
+  const changelog = (name: string, ...args: string[]) => runCommand(npm, ["run", name, ...(args.length ? ["--", ...args] : [])], {
+    ...options, shell: process.platform === "win32",
+  });
   /** Stamp only the package version while preserving the production scripts verbatim. */
   const version = (value: string) => writeFileSync(join(root, "package.json"), JSON.stringify({
     name: "empty-release-fixture", version: value,
@@ -85,21 +87,31 @@ test("changelog:check keeps a prepared empty dated release stable after tagging 
   assert.match(prepared, /^## 2026\.11\.5 - 2026-11-05\n\nNo changes\.$/mu);
   assert.doesNotMatch(prepared, /^## Unreleased\b/mu);
   await changelog("changelog:check");
+  assert.equal(readFileSync(file, "utf8"), prepared, "pre-tag check must preserve the prepared release");
   await runCommand("git", ["add", "package.json", "CHANGELOG.md"], options);
   await commit("Prepared empty release", "2026-11-05T12:00:00Z");
   await runCommand("git", ["tag", "v2026.11.05"], options);
   await changelog("changelog:check");
-  assert.equal(readFileSync(file, "utf8"), prepared);
+  assert.equal(readFileSync(file, "utf8"), prepared, "post-tag check must preserve the prepared release");
 
   const { item } = await pm.create({ title: "A new pending delivery", type: "Task" });
   await pm.close(item.id, "Delivery verified");
-  await assert.rejects(changelog("changelog:check"), { code: 1 });
-  assert.equal(readFileSync(file, "utf8"), prepared, "check must not write the generated diff");
+  const advisory = await changelog("changelog:check");
+  assert.match(advisory.stderr, /\bpending_only\b/u, "default check must report pending-only drift");
+  assert.equal(readFileSync(file, "utf8"), prepared, "default check must not write pending drift");
+  await assert.rejects(changelog("changelog:check", "--check-pending"), { code: 1 });
+  assert.equal(readFileSync(file, "utf8"), prepared, "strict check must not write pending drift");
   await changelog("changelog:full");
   const pending = readFileSync(file, "utf8");
   assert.match(pending, /^## Unreleased\n(?:(?!^## ).*\n)*?^- A new pending delivery /mu);
   assert.match(pending, /^## 2026\.11\.5 - 2026-11-05\n\nNo changes\.$/mu);
   await changelog("changelog:check");
+
+  // Published note bodies are preserved, but the tagged release heading is required.
+  const datedDrift = pending.replace("## 2026.11.5 - 2026-11-05", "## 2026.11.6 - 2026-11-05");
+  writeFileSync(file, datedDrift);
+  await assert.rejects(changelog("changelog:check"), { code: 1 });
+  assert.equal(readFileSync(file, "utf8"), datedDrift, "check must not rewrite a drifted dated release");
 });
 
 for (const timing of ["before", "after"] as const) {

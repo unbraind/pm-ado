@@ -1,0 +1,44 @@
+id: pm-ado-github-5532dc4b9a65-154
+title: Adapt the empty-release fixture to pm-changelog's pending-only check contract
+description: "GH issue #154: https://github.com/unbraind/pm-ado/issues/154 · author @unbraind · created 2026-12-01T12:02:19Z · updated 2026-12-01T12:02:43Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ado#154","github_author:unbraind"
+created_at: "2026-12-01T12:02:19Z"
+updated_at: "2026-12-05T18:02:14.250Z"
+author: pm-github
+comments[7]{created_at,author,text}:
+  "2026-12-05T17:55:26.753Z",codex-sol,Reused the GitHub import and its history from the pending gated sync PR #105. Issue #154 specifies both check modes and retains the empty section regression from #90. This PR replaces the three pins in Dependabot group #159 with current releases.
+  "2026-12-05T17:55:32.666Z",codex-sol,"Before: npm ls tar glob minimatch --all resolves only tar 7.5.23 via pm-cli 2026.11.27. GitHub lists 17 open tar alerts and baseline npm audit --include=dev exits 1 with two high-severity affected package entries (tar and its dependent). After npm install and npm ci: pm-cli and pm-changelog 2026.12.5 and pm-ops 2026.12.4. The resulting tree contains only tar 8.0.4, no glob or minimatch, and the same audit exits 0 with zero vulnerabilities."
+  "2026-12-05T17:57:56.936Z",codex-sol,"The released pm-changelog now preserves published note bodies in replace mode. The negative control corrupts the required tagged version heading instead, keeping the pending section intact. The original fixture with the upgraded pins failed at Missing expected rejection."
+  "2026-12-05T17:57:59.282Z",codex-sol,"The upgraded pm-ops caller policy refused the prior workflow for missing publication-commit and a main-only approval expression. Adopt the matching verified v2026.12.04 pin and call contract. The production SDK adapter required no change. Update the caller and hosted workflow tests together to keep owner approval, bot-only tag continuation, fail-closed OIDC, and empty-release generation enforced."
+  "2026-12-05T18:01:43.957Z",codex-sol,"Revert proof: 13/13 independently injected faults fail the selected fixture with their guard present and pass when only that guard is bypassed. The restored control passes. Cases: pre-tag and post-tag check exit and file content (four); missing dated No changes and spurious empty Unreleased (two); default nonzero status, missing pending_only, and rewrite (three); ignored strict flag and strict rewrite (two); accepting a corrupted tagged version heading and rewriting it (two). The original unadapted fixture on the new pins also failed at the pending rejection."
+  "2026-12-05T18:01:44.759Z",codex-sol,"Local gates: npm ci, typecheck, source and test builds, docstrings (142 declarations), production audit (zero), npm pack dry-run, release changelog date, and native precondition (19/19) passed. Release approval and hosted live attestation passed 23/23 together. The merge-driver launcher already matches the published pm-ops template. The host-installed older global pm-github is excluded from the clean release-gate environment."
+  "2026-12-05T18:02:13.049Z",codex-sol,"All three linked commands passed under pm test --run --progress: release-workflow 9/9, release-approval 6/6 and hosted publish-attestation 17/17 with no skips. No ADO SDK adapter changes or upstream SDK issue were needed. Leaving this issue open and released for orchestrator verification."
+files[7]{path,scope}:
+  .github/workflows/release.yml,project
+  package-lock.json,project
+  package.json,project
+  test/helpers/release-caller.ts,project
+  test/hosted/release-workflow-source.test.ts,project
+  test/release-approval.test.ts,project
+  test/release-workflow.test.ts,project
+tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/release-workflow.test.ts,project,codex-sol,"2026-12-05T17:55:46.838Z",local_mutation,fix/changelog-pending-toolchain-154
+  node --test test/release-approval.test.ts,project,codex-sol,"2026-12-05T17:58:07.043Z",local_mutation,fix/changelog-pending-toolchain-154
+  "npm run verify:release-publish-attestation",project,codex-sol,"2026-12-05T17:58:09.291Z",local_mutation,fix/changelog-pending-toolchain-154
+docs[2]{path,scope}:
+  CHANGELOG.md,project
+  README.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T12:02:19Z"
+github_link_only: false
+github_number: 154
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T12:02:43Z"
+github_url: "https://github.com/unbraind/pm-ado/issues/154"
+body: "[Toolchain PR #153](https://github.com/unbraind/pm-ado/pull/153) at `ae162b288da45b2b2b8466d7f1bade48fdd9d80e` fails the existing `test/release-workflow.test.ts` case “changelog:check keeps a prepared empty dated release stable after tagging and detects a real pending item” on [Node 22](https://github.com/unbraind/pm-ado/actions/runs/46628141394/job/142575219238) and [Node 26](https://github.com/unbraind/pm-ado/actions/runs/46628141394/job/142575219113). The fixture creates a pending item then expects rejection with exit 1; the updated generator exits 0.\n\nOn Linux Node 24.22.3, the same single test passed with the base lockfile and failed with the candidate lockfile. Keeping the candidate checkout and changing only which installed changelog binary the fixture invokes, from 2026.11.27 to 2026.11.24, restored the pass. On the exact candidate dependencies, adding `--check-pending` to the fixture's check calls also passed. [Changelog #386](https://github.com/unbraind/pm-changelog/pull/386) explicitly made Unreleased-only drift advisory by default and retained strict checking behind `--check-pending`.\n\nUpdate the fixture to assert both contracts: default check leaves the file unchanged and reports `pending_only` with exit 0; strict check rejects the same pending change with exit 1 and leaves the file unchanged. The prepared empty dated release should still pass before and after tagging, and genuine versioned drift should still fail. This is a consumer test/gate mismatch, not a claim that the generator loses the pending item or that published ADO is broken. The earlier [#90](https://github.com/unbraind/pm-ado/issues/90) addressed generated empty-section drift; retain its coverage.\n\n---\n\n### GitHub comments (1)\n\n> **@coderabbitai[bot]** (2026-12-01T12:02:43Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-ado#131 - Adopt the shared Daily Release and fix recovery validation [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!"

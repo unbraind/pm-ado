@@ -6,8 +6,28 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#151","github_author:unbraind"
 created_at: "2026-11-30T22:09:02Z"
-updated_at: "2026-11-30T22:10:41.898Z"
+updated_at: "2026-12-08T11:46:40.401Z"
 author: pm-github
+comments[6]{created_at,author,text}:
+  "2026-12-08T10:32:04.859Z",codex-sol,"Plan: audit executable links across the complete tracker, use the pinned host metadata where supported, and add a focused default-shell regression to the existing Windows job. Preserve command selections, timeout boundaries, and original history."
+  "2026-12-08T10:36:49.451Z",codex-sol,"Class audit: eight live links on five items used POSIX shell commands. Stored metadata carries quick depth and clears NODE_OPTIONS for coverage. The Node watchdog retains the packed 1200-second test phase inside the 1260-second PM limit and the toolchain link’s 900-second deadline with its Unix grace. Historical release links retain isolated Git and home settings through the same launcher; Linux-specific CPU pinning is no longer part of those commands."
+  "2026-12-08T10:40:14.734Z",codex-sol,"Refinement: the pinned host clears exact keys from a copied environment object. The coverage launcher now clears NODE_OPTIONS itself so Windows case aliases are removed too. Quick depth remains stored in PM metadata."
+  "2026-12-08T10:42:42.233Z",codex-sol,"Linux linked regression passed 4/4: certified live-link scan, pinned CLI default-shell probes for both diagnostics, isolated release environment, and watchdog process-tree cleanup with exit 124. Read all 82 tracked TOON files. Revert proofs in disposable copies: the guard exited 1 and identified all eight old commands, and reverting only watchdog tree termination to kill the immediate child exited 1 because the grandchild survived. npm run typecheck and npm run build:test passed. No lint script is defined."
+  "2026-12-08T10:54:46.352Z",codex-sol,"Linux packed link ran through pm test pm-ado-packed-timeout --run --progress --match node-timeout. Typecheck and build:test succeeded, and the sync model reported the expected 50 quick sequences. The inner deadline returned 124 after 1202 seconds including setup while sync tests were still running. The pinned host reported the nonzero child code as assertion_failure although the outer 1260-second timeout did not fire. This proves the portable deadline, not a complete packed-suite pass. The existing packed-timeout item tracks the shared-host runtime risk."
+  "2026-12-08T11:46:37.257Z",codex-sol,"Linux coverage ran through pm test pm-ado-artifact-evidence --run --progress --match coverage and launched the unchanged quick npm coverage script. V8 reported 1687 passed, two failed entries for one Bun install failure and its parent, and 100 percent lines, branches and functions across the 14 measured files. Statements were not reached. The unchanged installed-extension-health fixture failed at package install on Bun 1.3.5 before strict health, with unknown_error and an undefined addEventListener receiver. The fixture Node leg, packed installer matrix and portability regressions passed. Tracked the separate Bun install symptom in pm-ado-bun-install-abort."
+files[8]{path,scope}:
+  .agents/pm/chores/pm-ado-fiw8.toon,project
+  .agents/pm/chores/pm-ado-hound-generated-dist.toon,project
+  .agents/pm/chores/pm-ado-toolchain-1110.toon,project
+  .agents/pm/features/pm-ado-artifact-evidence.toon,project
+  .agents/pm/issues/pm-ado-packed-timeout.toon,project
+  .github/workflows/ci.yml,project
+  scripts/linked-test.ts,project
+  test/linked-test-portability.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/linked-test-portability.test.ts,project,120,codex-sol,"2026-12-08T10:39:03.402Z",local_mutation,fix/portable-test-links-151
+docs[1]{path,scope}:
+  docs/ci-tiers.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-11-30T22:09:02Z"

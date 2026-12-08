@@ -147,4 +147,5 @@ jobs:
         with:
           node-version: 22
       - uses: oven-sh/setup-bun@v2.2.0
-      - run: node --test --test-concurrency=2 test/quick-release-check.test.ts
+      - run: npm ci --ignore-scripts
+      - run: node --test --test-concurrency=2 test/quick-release-check.test.ts test/linked-test-portability.test.ts

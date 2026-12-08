@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#97","gh:unbraind/pm-ado#98"
 created_at: "2026-11-10T12:41:13.918Z"
-updated_at: "2026-11-29T14:27:34.942Z"
+updated_at: "2026-12-08T10:34:44.508Z"
 author: codex-toolchain-1110
 comments[5]{created_at,author,text}:
   "2026-11-10T12:41:17.100Z",codex-toolchain-1110,"Installed CHANGELOG 2026.11.5 identifies GH-1655 (pm-gh1655): explicit typed null-clear semantics distinguish create from update, including update-only closeReason:null. Issue 98 correctly diagnoses pmFields returning the full update shape and spreading it into create; unset:undefined did not narrow closeReason. Added a create mapper whose actual field subset excludes null clears and unset, plus an update mapper retaining assignment clearing and close finalization. Compiler fixtures accept new-item fields directly in public PmClient.create and reject update-only clears at that boundary."
@@ -29,13 +29,6 @@ tests[3]:
       author: codex-toolchain-1110
       created_at: "2026-11-10T12:43:00.521Z"
       source_kind: local_mutation
-  - command: timeout --kill-after=5s 900 node --test --test-concurrency=2 --test-reporter=tap test/agreement.test.ts test/contracts.test.ts test/normalization.test.ts test/refresh.test.ts test/sync.test.ts test/public-api.test.ts test/ado.test.ts
-    scope: project
-    timeout_seconds: 1200
-    provenance:
-      author: codex-toolchain-1110
-      created_at: "2026-11-10T17:31:38.575Z"
-      source_kind: local_mutation
   - command: "node --test --test-concurrency=2 --test-reporter=tap --test-name-pattern=\"first import, idempotent|built exported API|unchanged published consumer\" test/sync.test.ts test/public-api.test.ts"
     scope: project
     timeout_seconds: 600
@@ -44,4 +37,12 @@ tests[3]:
       created_at: "2026-11-29T14:27:34.872Z"
       source_kind: local_mutation
       source_ref: fix/strict-shell-word-tokenizer-linked-tests
+  - command: node scripts/linked-test.ts node-timeout 900 5 --test --test-concurrency=2 --test-reporter=tap test/agreement.test.ts test/contracts.test.ts test/normalization.test.ts test/refresh.test.ts test/sync.test.ts test/public-api.test.ts test/ado.test.ts
+    scope: project
+    timeout_seconds: 1200
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-08T10:34:44.464Z"
+      source_kind: local_mutation
+      source_ref: fix/portable-test-links-151
 body: ""

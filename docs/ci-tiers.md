@@ -12,7 +12,14 @@ minute 41. The pinned pm-ops caller uses `release:check:quick` for preparation
 with npm and Bun. Run it from a checkout with `npm run release:check:quick` or
 `bun run release:check:quick`. The launcher selects quick model depth for the
 complete release gate, including when npm uses the default Windows shell. The
-Windows CI job runs a small release probe through the same launcher.
+Windows CI job runs a small release probe through the same launcher and tests
+the tracked coverage and packed-install commands with lightweight fixtures under
+the pinned PM runner's default Windows shell. The coverage link sets quick depth
+in PM metadata and clears `NODE_OPTIONS` (including Windows case aliases) in
+the launcher before npm starts. The packed link keeps the
+1,200-second test deadline after typechecking and the 1,260-second PM limit for
+the whole command. Keep new linked-test environment settings in PM metadata
+instead of shell assignments.
 Publication verifies the merged tree against the prepared artifact.
 Ordinary workflow tests exercise the local caller. The publish attestation gate
 also checks the immutable upstream workflow source.

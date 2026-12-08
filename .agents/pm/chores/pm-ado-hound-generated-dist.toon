@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[2]: ci,review-bots
 created_at: "2026-10-27T01:14:53.914Z"
-updated_at: "2026-10-27T08:48:33.970Z"
+updated_at: "2026-12-08T10:34:49.616Z"
 closed_at: "2026-10-27T08:48:31.992Z"
 completed_at: "2026-10-27T07:14:15.000Z"
 author: codex-agent
@@ -27,9 +27,9 @@ files[1]{path,scope}:
   .hound.yml,project
 tests[4]{command,scope,timeout_seconds,pm_context_mode,workspace_context_mode,provenance{author,created_at,source_kind,source_ref}}:
   "node -e \"require('node:assert/strict').match(require('node:fs').readFileSync('.hound.yml','utf8'), /^jshint:\\n  enabled: false\\s*$/m)\"",project,2400,tracker,source,codex-agent,"2026-10-27T01:16:02.557Z",local_mutation,chore/hound-generated-dist
-  "HOME=\"$(mktemp -d)\" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 taskset -c 0,1 npm run release:check",project,2400,tracker,source,codex-agent,"2026-10-27T01:16:04.551Z",local_mutation,chore/hound-generated-dist
-  "HOME=\"$(mktemp -d)\" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 taskset -c 0,1 bun run release:check",project,2400,tracker,source,codex-agent,"2026-10-27T01:16:06.073Z",local_mutation,chore/hound-generated-dist
-  "NPM_CONFIG_USERCONFIG=/dev/null node -e \"require('node:assert/strict').match(require('node:fs').readFileSync('.hound.yml','utf8'), /^jshint:\\n  enabled: false\\s*$/m)\"",project,600,tracker,source,codex-agent,"2026-10-27T08:48:22.339Z",local_mutation,chore/close-delivered-1027
+  node scripts/linked-test.ts isolated-home npm,project,2400,tracker,source,codex-sol,"2026-12-08T10:34:45.866Z",local_mutation,fix/portable-test-links-151
+  node scripts/linked-test.ts isolated-home bun,project,2400,tracker,source,codex-sol,"2026-12-08T10:34:47.557Z",local_mutation,fix/portable-test-links-151
+  "node --import=./test/helpers/isolated-npm-config.ts -e \"require('node:assert/strict').match(require('node:fs').readFileSync('.hound.yml','utf8'), /^jshint:\\n  enabled: false\\s*$/m)\"",project,600,tracker,source,codex-sol,"2026-12-08T10:34:49.573Z",local_mutation,fix/portable-test-links-151
 docs[1]{path,scope}:
   CHANGELOG.md,project
 close_reason: Delivered on main by merged PR #54

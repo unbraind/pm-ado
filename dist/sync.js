@@ -340,14 +340,16 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
         const states = Object.fromEntries(Object.entries(requestedStates).map(([remote, status]) => [remote, normalizeStatusValue(status, normalization)]));
         const author = sdk.selectImportAuthor(ctx.global.author, settings.author_default);
         const outbox = new SyncOutbox(ctx.pm_root, author, config, client, observer, sdk);
-        const snapshot = await pm.listAllComplete();
+        const initialSnapshot = await pm.listAllComplete();
         const writes = new NativeWriteFence(sdk, ctx.pm_root, author);
         nativeWrites = writes;
         if (!dryRun) {
-            for (const item of snapshot.items)
+            for (const item of initialSnapshot.items)
                 await writes.capture(item.id);
         }
-        const { items } = dryRun ? snapshot : await pm.listAllComplete();
+        // Scalar and relation planning share the same post-capture view.
+        const snapshot = dryRun ? initialSnapshot : await pm.listAllComplete();
+        const { items } = snapshot;
         const versions = new Map(items.map((item) => [item.id, item.updated_at]));
         const localPlans = new Map();
         const foreignKeys = new Map();

@@ -1091,6 +1091,33 @@ test("actual CLI import/export/sync apply changes and dry-run preserves authorit
   assert.ok(f.requests.slice(start).every((req) => /wiql|workitemsbatch/u.test(req.path)));
 });
 
+test("relation export plans from the same refreshed snapshot as scalar export", async (t) => {
+  const { f, rows } = await importedFixture(t, [workItem(1), workItem(2), workItem(3)]);
+  const child = rowForAzure(rows, 1);
+  const oldParent = rowForAzure(rows, 2), currentParent = rowForAzure(rows, 3);
+  await f.pm.update(child.id, { parent: oldParent.id });
+  const list = f.pm.listAllComplete.bind(f.pm);
+  let retargeted = false;
+  t.mock.method(f.pm, "listAllComplete", async (...args: Parameters<typeof list>) => {
+    const read = await list(...args);
+    if (!retargeted) {
+      // Return the older list only after committing a real peer edit that the fence will capture.
+      retargeted = true;
+      await f.pm.update(child.id, { parent: currentParent.id });
+    }
+    return read;
+  });
+  const result = await f.observed("export", () => {});
+  assert.ok(retargeted);
+  const relatedWrites = f.requests.filter(({ method }) => method === "PATCH")
+    .flatMap(({ body }) => body as JsonPatchOperation[])
+    .filter(({ op, path }) => op === "add" && path === "/relations/-")
+    .map(({ value }) => value as AdoRelation);
+  assert.deepEqual(relatedWrites.filter(({ rel }) => rel === "System.LinkTypes.Hierarchy-Reverse"),
+    [azureLink(f, "System.LinkTypes.Hierarchy-Reverse", 3)], "never dispatch the stale parent to Azure");
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
 test("relation-only export removals use revision-checked JSON Patch", async (t) => {
   const f = await fixture(t, [workItem(1), workItem(2)]);
   setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Related", 2)]);
@@ -3441,8 +3468,10 @@ test("remote reversions after a partial local import propagate or conflict witho
   for (const key of ["title", "relations"] as const) await t.test(key, async (sub) => {
     const { f, rows } = await importedFixture(sub, [workItem(1), workItem(2)]);
     const item = rowForAzure(rows, 1);
-    if (key === "title") f.items.get(1)!.fields["System.Title"] = "Remote transient title";
+    const initialRevision = f.items.get(1)!.rev;
+    if (key === "title") advanceAzureFields(f, 1, { "System.Title": "Remote transient title" });
     else setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Related", 2)], true);
+    assert.equal(f.items.get(1)!.rev, initialRevision + 1, "the transient remote edit has its own revision");
     let hit = false;
     const partial = await f.observed("import", (event) => {
       if (!hit && event.boundary === "local" && event.phase === "after" && event.operation === "update") {
@@ -3453,6 +3482,7 @@ test("remote reversions after a partial local import propagate or conflict witho
       }
     }, { limit: 1 });
     assert.equal(hit, true); assert.equal(partial.code, "ADO_CONFLICT");
+    assert.equal(f.items.get(1)!.rev, initialRevision + 2, "the reversal is a second remote revision");
     const resumed = await f.command("sync", { limit: 1 });
     if (key === "title") {
       assert.equal(resumed.ok, true, JSON.stringify(resumed));

@@ -1,3 +1,4 @@
+import { locateNativeItem } from "./native-item.ts";
 import { sameScope, normalizeFieldValues, normalizeStatusValue, normalizeScopeValue, normalizeStateMaps, type ValueNormalization } from "./normalization.ts";
 import { NativeWriteFence, nativeHead, NativeHistoryConflict, isNativeHead, type NativeHead } from "./history-fence.ts";
 /** Portable, revision-bound decisions over the existing Azure sync field map. */
@@ -221,9 +222,7 @@ export class AdoResolutionService {
 
   /** Load authoritative item bytes with the same SDK normalization used by the mutation lock. */
   private async document(id: string, beforeRead?: (id: string) => Promise<void>) {
-    const settings = await this.sdk.readSettings(this.pmRoot);
-    const located = await this.sdk.locateItem(this.pmRoot, id, settings.id_prefix, settings.item_format,
-      this.sdk.resolveItemTypeRegistry(settings, this.sdk.getActiveExtensionRegistrations()).type_to_folder);
+    const { settings, located } = await locateNativeItem(this.sdk, this.pmRoot, id);
     if (located === null) throw new ResolutionRefusal("scope", "Select an existing linked pm item and generate a fresh plan.");
     await beforeRead?.(located.id);
     const { document } = await this.sdk.readLocatedItem(located, { schema: settings.schema });

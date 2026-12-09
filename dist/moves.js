@@ -1,3 +1,4 @@
+import { previewTransport } from "./preview-transport.js";
 import { sameScope, normalizeItemReference, normalizeScopeValue } from "./normalization.js";
 import { AdoClient, buildUpdatePatch, relationTargetId, stripTrailingSlashes } from "./index.js";
 import { ContractRefusal, discoverProjectContract } from "./contracts.js";
@@ -168,11 +169,6 @@ export async function simulateMove(config, request, options, normalization) {
         throw new MoveRefusal("remote_failure");
     }
 }
-/** Timeout-bound transport that cannot redirect validation into a saving endpoint. */
-async function moveTransport(method, url, body, headers) {
-    const response = await fetch(url, { method, body, headers, redirect: "error", signal: AbortSignal.timeout(30_000) });
-    return { status: response.status, body: await response.text() };
-}
 /** Read the complete host snapshot and delegate rendering to the pm command runtime. */
 export async function runMoveCommand(ctx) {
     try {
@@ -205,7 +201,7 @@ export async function runMoveCommand(ctx) {
         }
         // simulateMove resolves only these certified references and snapshot IDs.
         const normalization = { resolveReference: (value) => canonical.get(value) };
-        return await simulateMove({ orgUrl: process.env.ADO_ORG_URL.trim(), project, token: process.env.ADO_TOKEN.trim() }, moveTransport, { items: snapshot, ids: references, areaPath: option("area-path"), iterationPath: option("iteration-path"), type: option("type"), expectedFingerprint: option("expect-fingerprint") }, normalization);
+        return await simulateMove({ orgUrl: process.env.ADO_ORG_URL.trim(), project, token: process.env.ADO_TOKEN.trim() }, previewTransport, { items: snapshot, ids: references, areaPath: option("area-path"), iterationPath: option("iteration-path"), type: option("type"), expectedFingerprint: option("expect-fingerprint") }, normalization);
     }
     catch (error) {
         const refusal = error instanceof MoveRefusal || error instanceof ContractRefusal ? error : new MoveRefusal("remote_failure");

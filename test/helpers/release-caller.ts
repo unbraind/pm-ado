@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { inspectReleaseCaller } from "pm-ops/release-caller";
 import { parse } from "yaml";
@@ -19,4 +20,12 @@ export const approvedReleaseRefs = "${{ vars.PM_RELEASE_APPROVED == 'true' && (g
 /** Check the caller shape without depending on a live GitHub tag lookup. */
 export function releaseCallerPolicy(): ReturnType<typeof inspectReleaseCaller> {
   return inspectReleaseCaller(callerSource, () => { throw new Error("Only local caller structure is under test"); });
+}
+
+/** The reusable release job needs scoped rights, never caller-wide writes. */
+export function assertReleaseCallerPermissions(): void {
+  assert.deepEqual(caller.permissions, {});
+  assert.deepEqual(caller.jobs.release.permissions, {
+    contents: "write", "pull-requests": "write", actions: "write", checks: "read", "id-token": "write", issues: "write",
+  });
 }

@@ -1,3 +1,4 @@
+import { previewTransport } from "./preview-transport.ts";
 /** Read-only Azure project metadata discovery; this module never plans or applies writes. */
 import { createHash } from "node:crypto";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
@@ -300,11 +301,6 @@ export async function discoverProjectContract(config: AdoConfig, request: AdoTra
     types, relations, issues, checked_items: items.length - skippedItems, skipped_items: skippedItems };
 }
 
-/** Fetch discovery metadata without following redirects or changing the sync transport. */
-async function contractTransport(method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>) {
-  const response = await fetch(url, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(30_000) });
-  return { status: response.status, body: await response.text() };
-}
 
 /** Run through the host SDK and renderer; failures carry stable codes and shell exits. */
 export async function runContractCommand(ctx: CommandHandlerContext) {
@@ -326,7 +322,7 @@ export async function runContractCommand(ctx: CommandHandlerContext) {
     }
     // Metadata-only discovery needs no SDK module link; native tracker reads certify mapping values.
     const normalization = { resolveStatus: (value: string) => canonical.get(value) ?? value, resolveTitle: normalizeTitleValue };
-    return await discoverProjectContract({ orgUrl: process.env.ADO_ORG_URL.trim(), project: project.trim(), token: process.env.ADO_TOKEN.trim() }, contractTransport,
+    return await discoverProjectContract({ orgUrl: process.env.ADO_ORG_URL.trim(), project: project.trim(), token: process.env.ADO_TOKEN.trim() }, previewTransport,
       { type, expectedFingerprint: expected, localStatuses: localSchema ? [...localSchema.statuses.builtin, ...localSchema.statuses.custom].map((status) => status.id) : undefined, exportStates: stateMap(process.env.ADO_EXPORT_STATE_MAP, STATE_MAP, normalization), importStates: imports, normalization,
         items: checkTracker ? (await pm!.listAllComplete()).items : undefined });
   } catch (error) {

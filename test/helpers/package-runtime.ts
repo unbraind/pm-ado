@@ -1,6 +1,6 @@
 /** Copied package fixtures intentionally exclude the SDK module link. */
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -24,8 +24,9 @@ export const packageRoot = resolve(import.meta.dirname, "../..");
 export function installFixtureExtension(pmRoot: string): void {
   const installed = join(pmRoot, "extensions/pm-ado");
   mkdirSync(installed, { recursive: true });
-  cpSync(join(packageRoot, "dist"), join(installed, "dist"), { recursive: true });
-  cpSync(join(packageRoot, "manifest.json"), join(installed, "manifest.json"));
+  for (const asset of ["dist", "manifest.json"]) {
+    cpSync(join(packageRoot, asset), join(installed, asset), { recursive: asset === "dist" });
+  }
 }
 
 /** Locate and certify a real fixture document before deliberately corrupting its storage. */
@@ -41,4 +42,12 @@ export function fixtureItemPath(pmRoot: string, id: string): string {
 export function fixtureDirectory(prefix: string): { root: string; cleanup: () => void } {
   const root = mkdtempSync(join(tmpdir(), prefix));
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** Keep the real Node binary on PATH while preventing git discovery in CLI fixtures. */
+export function fixtureNodeOnlyBin(root: string, name = "bin"): string {
+  const bin = join(root, name);
+  mkdirSync(bin);
+  symlinkSync(process.execPath, join(bin, "node"));
+  return bin;
 }

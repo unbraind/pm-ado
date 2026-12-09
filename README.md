@@ -309,3 +309,10 @@ This preserves a truthful `No changes.` section for an already prepared version
 whose only intervening changes were tracker synchronization, such as 2026.10.29.
 The section is generated from the tracker; open work is never relabeled as
 shipped to fill it. This option does not approve publication or dispatch a release.
+
+## Code quality
+
+Run `npm run lint` and `npm run duplication` to check authored TypeScript with
+the fleet policies provided by `pm-ops`. The duplication gate requires zero
+clone pairs at the fleet's 50-token minimum. Both checks run before the build
+in `npm run ci:quick` and `npm run release:check`.

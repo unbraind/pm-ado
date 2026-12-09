@@ -458,14 +458,13 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
     const states = Object.fromEntries(Object.entries(requestedStates).map(([remote, status]) => [remote, normalizeStatusValue(status, normalization)]));
     const author = sdk.selectImportAuthor(ctx.global.author, settings.author_default);
     const outbox = new SyncOutbox(ctx.pm_root, author, config, client, observer, sdk);
-    let snapshot = await pm.listAllComplete();
+    const snapshot = await pm.listAllComplete();
     const writes = new NativeWriteFence(sdk, ctx.pm_root, author);
     nativeWrites = writes;
     if (!dryRun) {
       for (const item of snapshot.items) await writes.capture(item.id);
-      snapshot = await pm.listAllComplete();
     }
-    let { items } = snapshot;
+    const { items } = dryRun ? snapshot : await pm.listAllComplete();
     const versions = new Map(items.map((item) => [item.id, item.updated_at]));
     const localPlans = new Map<string, PendingSyncWrite>();
     const foreignKeys = new Map<string, Set<string>>();
@@ -673,6 +672,11 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
       if (mode !== "import") r.status = remoteScalarValues(remote, base, states, exportStates, normalization).status;
       const decisions = mergeSyncValues(l, r, base, effect, normalization);
       const differing: Conflict["fields"] = {};
+      /** Record a remote value selected by plan mode or by conflict resolution. */
+      const pull = (key: string) => {
+        values[key] = r[key];
+        plan.import_fields.push(key);
+      };
       for (const key of Object.keys(r)) {
         if (mode === "import") {
           if (!equal(l[key], r[key]) && (foreignKeys.get(local.id)?.has(key) || !ownedKeys.get(local.id)?.has(key) && !initialKeys.get(local.id)?.has(key) && decisions[key] !== "remote")) {
@@ -680,16 +684,16 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
           } else { values[key] = r[key]; if (!equal(l[key], r[key])) plan.import_fields.push(key); }
         }
         else if (mode === "export") {
-          if (!equal(l[key], r[key]) && ownedKeys.get(local.id)?.has(key)) { values[key] = r[key]; plan.import_fields.push(key); }
+          if (!equal(l[key], r[key]) && ownedKeys.get(local.id)?.has(key)) pull(key);
           else { values[key] = l[key]; if (!equal(l[key], r[key])) plan.export_fields.push(key); }
         }
         else if (!equal(l[key], r[key]) && foreignKeys.get(local.id)?.has(key)) differing[key] = { base: base?.[key], local: l[key], remote: r[key] };
         else if (!equal(l[key], r[key]) && ownedKeys.get(local.id)?.has(key)) {
-          values[key] = r[key]; plan.import_fields.push(key);
+          pull(key);
         }
         else if (decisions[key] === "equal") values[key] = r[key];
         else if (decisions[key] === "conflict") differing[key] = { base: base?.[key], local: l[key], remote: r[key] };
-        else if (decisions[key] === "remote") { values[key] = r[key]; plan.import_fields.push(key); }
+        else if (decisions[key] === "remote") pull(key);
         else { values[key] = l[key]; plan.export_fields.push(key); }
       }
       // The additive import adapter cannot safely erase local graph structure.

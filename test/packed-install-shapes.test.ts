@@ -1,3 +1,4 @@
+import { listenOnLoopback, closeServer } from "./helpers/http-fixture.ts";
 import { testTime } from "./support/time.ts";
 import { assertTargetPreloaded, withFixturePreload } from "./helpers/process-fixture.ts";
 /** Packed non-git consumers exercise real package-manager launchers without changing global state. */
@@ -15,6 +16,36 @@ import { loadResolutionSdk } from "../resolution.ts";
 
 const execute = promisify(execFile);
 const repo = resolve(import.meta.dirname, "..");
+
+/** Initialize a separate non-git tracker with the selected legacy SDK. */
+async function legacyTracker(root: string, name: string, sdk: ReturnType<typeof loadResolutionSdk>) {
+  const tracker = join(root, name);
+  mkdirSync(tracker);
+  const pmRoot = join(tracker, ".agents/pm");
+  const pm = new sdk.PmClient({ cwd: tracker, pmRoot, author: "fixture-agent", noExtensions: true });
+  await pm.run("init", { prefix: "legacy" });
+  return { pm, pmRoot };
+}
+
+/** Read the partial base after a new Azure title and certify its null coordinates. */
+async function partialPlan(pm: (args: string[]) => Promise<string>, id: string, remote: AdoWorkItem, title: string) {
+  remote.fields["System.Title"] = title;
+  remote.rev++;
+  const partial = JSON.parse(await pm(["ado", "resolve-plan", "--item", id])) as { ok: boolean; plan: ResolutionPlan };
+  assert.equal(partial.ok, true);
+  assert.ok(partial.plan.fields.every((field) => field.base === null));
+  return partial;
+}
+
+/** Save a rendered null-base decision with an explicit choice for each divergent field. */
+async function savePartialPlan(render: (args: string[]) => Promise<string>, tracker: string, id: string, plan: ResolutionPlan) {
+  const toon = await render(["--pm-path", join(tracker, ".agents/pm"), "ado", "resolve-plan", "--item", id, "--output-format", "toon"]);
+  assert.match(toon, /title,null,/u);
+  plan.choices = plan.fields.filter((field) => field.local !== field.remote).map(({ field }) => ({ field, take: "remote" }));
+  const artifact = join(tracker, "reviewed-partial.json");
+  writeFileSync(artifact, JSON.stringify(plan));
+  return artifact;
+}
 
 /** Run an actual binary and retain useful output on a failing acceptance command. */
 async function command(binary: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
@@ -91,10 +122,7 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
   });
   await t.test("older host refuses in-process copied-message peers beside owned writes and no-ops", async (sub) => {
     const sdk = loadResolutionSdk([join(local, "package.json")]);
-    const tracker = join(root, "legacy-in-process"); mkdirSync(tracker);
-    const pmRoot = join(tracker, ".agents/pm");
-    const pm = new sdk.PmClient({ cwd: tracker, pmRoot, author: "fixture-agent", noExtensions: true });
-    await pm.run("init", { prefix: "legacy" });
+    const { pm, pmRoot } = await legacyTracker(root, "legacy-in-process", sdk);
     const { item } = await pm.create({ type: "Task", title: "Legacy baseline" });
     sub.mock.timers.enable({ apis: ["Date"], now: new Date(item.updated_at) });
     try {
@@ -135,10 +163,7 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
   });
   await t.test("older host refuses malformed adapter receipts and unmarked or audit-only extra effects", async () => {
     const sdk = loadResolutionSdk([join(local, "package.json")]);
-    const tracker = join(root, "legacy-receipt"); mkdirSync(tracker);
-    const pmRoot = join(tracker, ".agents/pm");
-    const pm = new sdk.PmClient({ cwd: tracker, pmRoot, author: "fixture-agent", noExtensions: true });
-    await pm.run("init", { prefix: "legacy" });
+    const { pm, pmRoot } = await legacyTracker(root, "legacy-receipt", sdk);
     for (const mode of ["missing", "null-result", "scalar", "missing-fields", "wrong-fields", "missing-item", "null-item", "foreign-item", "invalid-item", "invalid-dependencies", "altered-item", "unmarked", "wrong-author", "close-audit"]) {
       const { item } = await pm.create({ type: "Task", title: `Receipt ${mode}` });
       const fence = new NativeWriteFence(sdk, pmRoot, "fixture-agent", async (id, options) => {
@@ -182,9 +207,8 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
     else if (req.url!.includes("workitemsbatch")) res.end(JSON.stringify({ value: body.ids!.map((id) => id === 1 ? remote : extra.get(id)) }));
     else { res.statusCode = 500; res.end("{}"); }
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  t.after(() => new Promise<void>((done) => server.close(() => done())));
-  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const address = await listenOnLoopback(server);
+  t.after(() => closeServer(server));
   const org = `http://127.0.0.1:${address.port}/example`;
   const runtime = { ...env, PATH: safeBin, ADO_ORG_URL: org, ADO_PROJECT: "Example", ADO_TOKEN: "synthetic-token" };
   const shapes = [
@@ -206,7 +230,7 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
     const child = graph.find((item) => item.ado_id === 2)!;
     await pm(["update", child.id, "--unset", "parent"]);
     const before = (JSON.parse(await pm(["get", child.id])) as { item: unknown }).item;
-    remote.relations = []; remote.rev++;
+    Object.assign(remote, { relations: [] }); remote.rev++;
     extra.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${org}/_apis/wit/workItems/3` }]; extra.get(2)!.rev++;
     extra.get(3)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${org}/_apis/wit/workItems/2` }]; extra.get(3)!.rev++;
     queryIds = [3];
@@ -254,14 +278,9 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
         const plan = JSON.parse(await pm(["ado", "resolve-plan", "--item", created.id])) as { ok: boolean };
         assert.equal(plan.ok, true, "resolution's lazy module link must also survive this launcher");
         await pm(["update", created.id, "--field", `ado_sync_base=${JSON.stringify({ ado_base_partial: 1, relations: [] })}`]);
-        remote.fields["System.Title"] = "Concurrent packed title"; remote.rev++;
-        const partial = JSON.parse(await pm(["ado", "resolve-plan", "--item", created.id])) as { ok: boolean; plan: ResolutionPlan };
-        assert.equal(partial.ok, true); assert.ok(partial.plan.fields.every((field) => field.base === null));
+        const partial = await partialPlan(pm, created.id, remote, "Concurrent packed title");
         assert.equal(partial.plan.fields.find((field) => field.field === "title")!.conflict, true);
-        const toon = await trackedCommand(shape.binary, shape.prefix, ["--pm-path", join(tracker, ".agents/pm"), "ado", "resolve-plan", "--item", created.id, "--output-format", "toon"], tracker, runtime);
-        assert.match(toon, /title,null,/u);
-        partial.plan.choices = partial.plan.fields.filter((field) => field.local !== field.remote).map(({ field }) => ({ field, take: "remote" }));
-        const artifact = join(tracker, "reviewed-partial.json"); writeFileSync(artifact, JSON.stringify(partial.plan));
+        const artifact = await savePartialPlan((args) => trackedCommand(shape.binary, shape.prefix, args, tracker, runtime), tracker, created.id, partial.plan);
         const before = (JSON.parse(await pm(["get", created.id])) as { item: unknown }).item;
         await assert.rejects(pm(["ado", "resolve-apply", "--artifact", artifact]), /configuration[\s\S]*SDK semantic preview/u);
         assert.deepEqual((JSON.parse(await pm(["get", created.id])) as { item: unknown }).item, before, "SDK storage guards precede preparation");
@@ -290,17 +309,12 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
       assert.equal((JSON.parse(await pm(["ado", "import"])) as { ok: boolean }).ok, true);
       const created = (JSON.parse(await pm(["list", "--all", "--full"])) as { items: { id: string }[] }).items[0]!;
       await pm(["update", created.id, "--field", `ado_sync_base=${JSON.stringify({ ado_base_partial: 1, relations: [] })}`]);
-      remote.fields["System.Title"] = "Reviewed packed title"; remote.rev++;
-      const partial = JSON.parse(await pm(["ado", "resolve-plan", "--item", created.id])) as { ok: boolean; plan: ResolutionPlan };
-      assert.equal(partial.ok, true); assert.ok(partial.plan.fields.every((field) => field.base === null));
-      const toon = await trackedCommand(shape.binary, shape.prefix, ["--pm-path", join(tracker, ".agents/pm"), "ado", "resolve-plan", "--item", created.id, "--output-format", "toon"], tracker, globals);
-      assert.match(toon, /title,null,/u);
-      partial.plan.choices = partial.plan.fields.filter((field) => field.local !== field.remote).map(({ field }) => ({ field, take: "remote" }));
-      const artifact = join(tracker, "reviewed-partial.json"); writeFileSync(artifact, JSON.stringify(partial.plan));
+      const partial = await partialPlan(pm, created.id, remote, "Reviewed packed title");
+      const artifact = await savePartialPlan((args) => trackedCommand(shape.binary, shape.prefix, args, tracker, globals), tracker, created.id, partial.plan);
       assert.equal((JSON.parse(await pm(["ado", "resolve-apply", "--artifact", artifact])) as { ok: boolean }).ok, true);
       assert.equal((JSON.parse(await pm(["get", created.id])) as { item: { title: string } }).item.title, "Reviewed packed title");
-      globals.ADO_STATUS_MAP = JSON.stringify({ Done: " CLOSED " });
-      remote.fields["System.State"] = "Done"; remote.fields["System.Title"] = " Reviewed packed Done "; remote.rev++;
+      Object.assign(globals, { ADO_STATUS_MAP: JSON.stringify({ Done: " CLOSED " }) });
+      Object.assign(remote.fields, { "System.State": "Done", "System.Title": " Reviewed packed Done " }); remote.rev++;
       const normalized = JSON.parse(await pm(["ado", "resolve-plan", "--item", ` #${created.id.toUpperCase()} `])) as { plan: ResolutionPlan };
       assert.equal(normalized.plan.fields.find((field) => field.field === "status")!.local, normalized.plan.fields.find((field) => field.field === "status")!.remote);
       normalized.plan.choices = normalized.plan.fields.filter((field) => field.local !== field.remote).map(({ field }) => ({ field, take: "remote" }));

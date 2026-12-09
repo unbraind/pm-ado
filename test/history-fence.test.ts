@@ -10,6 +10,53 @@ import * as sdk from "@unbrained/pm-cli/sdk";
 import { NativeWriteFence, NativeHistoryConflict, nativeHead, isNativeHead } from "../history-fence.ts";
 import { NativeWriteFence as BuiltNativeWriteFence } from "../dist/history-fence.js";
 
+const fenceImplementations = [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const;
+
+/** Run a standalone scenario identically against the source and build. */
+async function forEachFence(t: test.TestContext,
+  scenario: (f: Awaited<ReturnType<typeof fixture>>, Fence: typeof NativeWriteFence | typeof BuiltNativeWriteFence) => Promise<void>) {
+  for (const [name, Fence] of fenceImplementations) {
+    await t.test(name, async (sub) => scenario(await fixture(sub), Fence));
+  }
+}
+
+/** Capture the target, then require a conflict on the very next dispatch. */
+async function assertFirstWriteRefused(fence: NativeWriteFence | BuiltNativeWriteFence, id: string, patch: sdk.PmUpdateActionOptions, label: string) {
+  await fence.capture(id);
+  await assert.rejects(fence.update(id, patch, label), { kind: "sync_conflict", item: id });
+}
+
+/** Read the test's authoritative document independently of the write fence. */
+async function readDocument(pmRoot: string, id: string): Promise<sdk.ItemDocument> {
+  const settings = await sdk.readSettings(pmRoot);
+  const located = await sdk.locateItem(pmRoot, id, settings.id_prefix, settings.item_format);
+  return (await sdk.readLocatedItem(located!, { schema: settings.schema })).document;
+}
+
+/** Preserve the raw history bytes rather than comparing decoded projections. */
+async function rawHistory(pmRoot: string, id: string): Promise<string | null> {
+  return (await sdk.readHistorySnapshot(sdk.getHistoryPath(pmRoot, id), id)).raw;
+}
+
+/** Capture the native revision and return the pre-dispatch history coordinate. */
+async function captureHead(fence: NativeWriteFence | BuiltNativeWriteFence, id: string) {
+  await fence.capture(id);
+  return fence.head(id);
+}
+
+/** Refuse a stale retry without recording another event. */
+async function assertStaleRetry(fence: NativeWriteFence | BuiltNativeWriteFence, pmRoot: string, id: string, message: string, history: string | null) {
+  await assert.rejects(fence.update(id, { title: "Stale retry" }, message), { kind: "sync_conflict" });
+  assert.equal(await rawHistory(pmRoot, id), history);
+}
+
+/** Check a refused write left its original coordinate and any durable title untouched. */
+async function assertRefusedTitle(f: Awaited<ReturnType<typeof fixture>>, fence: NativeWriteFence | BuiltNativeWriteFence,
+  head: ReturnType<NativeWriteFence["head"]>, title: string) {
+  assert.deepEqual(fence.head(f.item.id), head);
+  assert.equal((await f.pm.get(f.item.id)).item.title, title);
+}
+
 /** Commit through an independent OS process so the peer cannot inherit a revision scope. */
 async function peerWrite(pmRoot: string, id: string, options: sdk.PmUpdateActionOptions, mode = "update"): Promise<void> {
   const childEnv: NodeJS.ProcessEnv = { ...process.env, NPM_CONFIG_USERCONFIG: "/dev/null" };
@@ -20,7 +67,7 @@ async function peerWrite(pmRoot: string, id: string, options: sdk.PmUpdateAction
 }
 
 test("decision-bound revision guards refuse process writes in the final dispatch interval", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const field of ["title", "body", "assignee", "status", "parent", "dependencies"]) await t.test(`${name}:${field}`, async (sub) => {
       const f = await fixture(sub);
       const other = (await f.pm.create({ type: "Task", title: "Other endpoint" })).item;
@@ -36,19 +83,14 @@ test("decision-bound revision guards refuse process writes in the final dispatch
       let peer: sdk.ItemDocument | undefined, history: string | null | undefined;
       const fence = new Fence(sdk, f.pmRoot, "history-agent", async (id, options) => {
         await peerWrite(f.pmRoot, id, patch.peer);
-        const settings = await sdk.readSettings(f.pmRoot);
-        const located = await sdk.locateItem(f.pmRoot, id, settings.id_prefix, settings.item_format);
-        peer = (await sdk.readLocatedItem(located!, { schema: settings.schema })).document;
-        history = (await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, id), id)).raw;
+        peer = await readDocument(f.pmRoot, id);
+        history = await rawHistory(f.pmRoot, id);
         return f.pm.update(id, options);
       });
-      await fence.capture(f.item.id);
-      await assert.rejects(fence.update(f.item.id, patch.own, `revision-${field}`), { kind: "sync_conflict", item: f.item.id });
+      await assertFirstWriteRefused(fence, f.item.id, patch.own, `revision-${field}`);
       assert.ok(peer, "the real peer committed after the final package read");
-      const settings = await sdk.readSettings(f.pmRoot);
-      const located = await sdk.locateItem(f.pmRoot, f.item.id, settings.id_prefix, settings.item_format);
-      assert.deepEqual((await sdk.readLocatedItem(located!, { schema: settings.schema })).document, peer, "refuse before any local lifecycle mutation");
-      assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, history, "retain exactly the peer history");
+      assert.deepEqual(await readDocument(f.pmRoot, f.item.id), peer, "refuse before any local lifecycle mutation");
+      assert.equal(await rawHistory(f.pmRoot, f.item.id), history, "retain exactly the peer history");
       const retry = new Fence(sdk, f.pmRoot, "history-agent");
       await retry.capture(f.item.id);
       await retry.update(f.item.id, { description: "Fresh reviewed decision", force: true }, "revision-retry");
@@ -58,10 +100,10 @@ test("decision-bound revision guards refuse process writes in the final dispatch
 });
 
 test("decision-bound revision guards refuse unjournalled document edits and unchecked dispatch", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const mode of ["document", "decision", "unchecked"]) await t.test(`${name}:${mode}`, async (sub) => {
       const f = await fixture(sub);
-      const history = (await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw;
+      const history = await rawHistory(f.pmRoot, f.item.id);
       const fence = new Fence(sdk, f.pmRoot, "history-agent", async (id, options) => {
         if (mode === "unchecked") return;
         if (mode === "document") await peerWrite(f.pmRoot, id, { body: "Legacy peer body" }, "document");
@@ -73,13 +115,13 @@ test("decision-bound revision guards refuse unjournalled document edits and unch
       const item = (await f.pm.get(f.item.id, { depth: "full" })).item;
       assert.equal(item.title, "Initial");
       if (mode !== "unchecked") assert.equal(item.body, "Legacy peer body");
-      assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, history);
+      assert.equal(await rawHistory(f.pmRoot, f.item.id), history);
     });
   }
 });
 
 test("owned mutation property rejects every additional in-process event even with copied attribution", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const mode of ["title", "body", "assignee", "status", "parent", "dependencies", "audit", "aba", "noop", "noop-audit", "noop-aba", "close"]) {
       for (const phase of ["before", "after"]) for (const copyMessage of [false, true]) await t.test(`${name}:${mode}:${phase}:${copyMessage}`, async (sub) => {
         const f = await fixture(sub);
@@ -104,39 +146,32 @@ test("owned mutation property rejects every additional in-process event even wit
           if (phase === "before") await interfere();
           const result = await f.pm.update(id, options);
           if (phase === "after") await interfere();
-          const settings = await sdk.readSettings(f.pmRoot);
-          const located = await sdk.locateItem(f.pmRoot, id, settings.id_prefix, settings.item_format);
-          peer = (await sdk.readLocatedItem(located!, { schema: settings.schema })).document;
+          peer = await readDocument(f.pmRoot, id);
           return result;
         });
-        await fence.capture(f.item.id);
-        const head = fence.head(f.item.id);
+        const head = await captureHead(fence, f.item.id);
         const own = mode.startsWith("noop") ? { title: "Initial" } : mode === "close" ?
           { title: "Owned terminal title", status: "closed", closeReason: "Owned close" } : { description: "Owned description" };
         await assert.rejects(fence.update(f.item.id, { ...own, force: true }, "in-process-property"), { kind: "sync_conflict" });
         assert.deepEqual(fence.head(f.item.id), head, "never adopt an event merely because it inherited attribution");
         assert.ok(peer);
-        const history = (await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw;
-        const settings = await sdk.readSettings(f.pmRoot);
-        const located = await sdk.locateItem(f.pmRoot, f.item.id, settings.id_prefix, settings.item_format);
-        assert.deepEqual((await sdk.readLocatedItem(located!, { schema: settings.schema })).document, peer, "retain all durable effects without compensation");
-        await assert.rejects(fence.update(f.item.id, { title: "Stale retry" }, "in-process-retry"), { kind: "sync_conflict" });
-        assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, history);
+        const history = await rawHistory(f.pmRoot, f.item.id);
+        assert.deepEqual(await readDocument(f.pmRoot, f.item.id), peer, "retain all durable effects without compensation");
+        await assertStaleRetry(fence, f.pmRoot, f.item.id, "in-process-retry", history);
       });
     }
   }
 });
 
 test("native receipts refuse peer substitutions of complete or pre-close intended mutations", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const mode of ["title", "body", "close", "pre-close"]) await t.test(`${name}:${mode}`, async (sub) => {
       const f = await fixture(sub);
       const fence = new Fence(sdk, f.pmRoot, "history-agent", async (id, options) => {
         await f.pm.update(id, mode === "pre-close" ? { title: options.title, author: options.author, message: options.message } : options);
         return f.pm.update(id, options);
       });
-      await fence.capture(f.item.id);
-      const head = fence.head(f.item.id);
+      const head = await captureHead(fence, f.item.id);
       const options = mode === "body" ? { body: "Intended body" } : mode === "title" ? { title: "Intended title" } :
         { title: "Intended title", status: "closed", closeReason: "Intended close" };
       await assert.rejects(fence.update(f.item.id, options, "peer-substitution"), { kind: "sync_conflict" });
@@ -145,21 +180,19 @@ test("native receipts refuse peer substitutions of complete or pre-close intende
       if (mode === "body") assert.equal(item.body, "Intended body");
       else assert.equal(item.title, "Intended title");
       if (mode === "close" || mode === "pre-close") assert.equal(item.status, "closed");
-      const history = (await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw;
-      await assert.rejects(fence.update(f.item.id, { title: "Stale retry" }, "peer-substitution-retry"), { kind: "sync_conflict" });
-      assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, history);
+      const history = await rawHistory(f.pmRoot, f.item.id);
+      await assertStaleRetry(fence, f.pmRoot, f.item.id, "peer-substitution-retry", history);
     });
   }
 });
 
 test("semantic plans refuse genuine SDK receipts for different dispatched mutations", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const mode of ["title", "missing-close-clocks"]) await t.test(`${name}:${mode}`, async (sub) => {
       const f = await fixture(sub);
       const fence = new Fence(sdk, f.pmRoot, "history-agent", (id, options) => f.pm.update(id, mode === "title" ?
         { ...options, title: "Different dispatched title" } : { ...options, status: "blocked", closeReason: undefined }));
-      await fence.capture(f.item.id);
-      const head = fence.head(f.item.id);
+      const head = await captureHead(fence, f.item.id);
       await assert.rejects(fence.update(f.item.id, mode === "title" ? { title: "Intended title" } :
         { status: "closed", closeReason: "Intended close" }, "different-native-dispatch"), { kind: "sync_conflict" });
       assert.deepEqual(fence.head(f.item.id), head);
@@ -171,7 +204,7 @@ test("semantic plans refuse genuine SDK receipts for different dispatched mutati
 });
 
 test("primary native errors survive failed diagnostic reads while missing-item conflicts still win", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const primary of ["validation", "partial-close", "revision"]) for (const failure of ["history", "document", "replay", "missing"]) await t.test(`${name}:${primary}:${failure}`, async (sub) => {
       const f = await fixture(sub);
       const settings = await sdk.readSettings(f.pmRoot);
@@ -199,8 +232,7 @@ test("primary native errors survive failed diagnostic reads while missing-item c
           throw error;
         }
       });
-      await fence.capture(f.item.id);
-      const head = fence.head(f.item.id);
+      const head = await captureHead(fence, f.item.id);
       try {
         const options = primary === "validation" ? { priority: 99 } : primary === "partial-close" ?
           { title: "Owned partial title", status: "closed", closeReason: "Strict refusal" } : { title: "Stale title" };
@@ -224,7 +256,7 @@ test("primary native errors survive failed diagnostic reads while missing-item c
 });
 
 test("revision refusals remain conflicts when a document-only ABA restores the saved state", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) await t.test(name, async (sub) => {
+  for (const [name, Fence] of fenceImplementations) await t.test(name, async (sub) => {
     const f = await fixture(sub);
     const settings = await sdk.readSettings(f.pmRoot), located = await sdk.locateItem(f.pmRoot, f.item.id, settings.id_prefix, settings.item_format);
     const before = (await sdk.readLocatedItem(located!, { schema: settings.schema })).document;
@@ -239,8 +271,7 @@ test("revision refusals remain conflicts when a document-only ABA restores the s
         throw error;
       }
     });
-    await fence.capture(f.item.id);
-    const head = fence.head(f.item.id);
+    const head = await captureHead(fence, f.item.id);
     await assert.rejects(fence.update(f.item.id, { title: "Must refuse" }, "revision-aba-refusal"), { kind: "sync_conflict" });
     assert.ok(sdk.isItemRevisionConflict(refusal));
     assert.deepEqual(fence.head(f.item.id), head);
@@ -249,8 +280,7 @@ test("revision refusals remain conflicts when a document-only ABA restores the s
 });
 
 test("SDK phase plans preserve explicit lifecycle time corrections and normalized no-op inputs", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) await t.test(name, async (sub) => {
-    const f = await fixture(sub);
+  await forEachFence(t, async (f, Fence) => {
     const fence = new Fence(sdk, f.pmRoot, "history-agent");
     await fence.capture(f.item.id);
     await fence.update(f.item.id, { title: "  Native normalized title  ", tags: '["b","a","b"]' }, "normalized-control");
@@ -267,7 +297,7 @@ test("SDK phase plans preserve explicit lifecycle time corrections and normalize
 });
 
 test("phase ownership refuses swallowed close failures and mismatched pre-close event kinds", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const mode of ["swallowed", "wrong-kind"]) await t.test(`${name}:${mode}`, async (sub) => {
       const f = await fixture(sub), settings = await sdk.readSettings(f.pmRoot);
       await sdk.writeSettings(f.pmRoot, { ...settings, governance: { ...settings.governance, preset: "custom", close_validation_default: "strict" } });
@@ -279,18 +309,16 @@ test("phase ownership refuses swallowed close failures and mismatched pre-close 
         }
         try { return await f.pm.update(id, options); } catch { return undefined; }
       });
-      await fence.capture(f.item.id);
-      const head = fence.head(f.item.id);
+      const head = await captureHead(fence, f.item.id);
       await assert.rejects(fence.update(f.item.id, { title: "Owned partial title", status: "closed", closeReason: "Strict close" }, "unverified-phase"), { kind: "sync_conflict" });
-      assert.deepEqual(fence.head(f.item.id), head);
-      assert.equal((await f.pm.get(f.item.id)).item.title, "Owned partial title");
+      await assertRefusedTitle(f, fence, head, "Owned partial title");
       assert.equal((await f.pm.get(f.item.id)).item.status, "open");
     });
   }
 });
 
 test("owned partial close failures preserve validation errors and reject peer suffixes", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const mode of ["owned", "peer", "aba", "document", "same-author", "same-message", "legacy"]) await t.test(`${name}:${mode}`, async (sub) => {
       const f = await fixture(sub);
       const settings = await sdk.readSettings(f.pmRoot);
@@ -308,8 +336,7 @@ test("owned partial close failures preserve validation errors and reject peer su
           throw error;
         }
       });
-      await fence.capture(f.item.id);
-      const head = fence.head(f.item.id);
+      const head = await captureHead(fence, f.item.id);
       await assert.rejects(fence.update(f.item.id, { title: "Owned partial title", status: "closed", closeReason: "Close attempt" }, "partial-close"), (error: unknown) => {
         assert.ok(cause instanceof Error, `native cause missing; observed ${String(error)}`);
         assert.match(cause.message, /strict|resolution|expected.result/iu);
@@ -324,17 +351,15 @@ test("owned partial close failures preserve validation errors and reject peer su
       const history = await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id);
       assert.ok(history.entries.length > head.length, "the owned field update really committed before refusal");
       await assert.rejects(fence.update(f.item.id, { title: "Retry" }, "partial-retry"), { kind: "sync_conflict" });
-      assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, history.raw);
+      assert.equal(await rawHistory(f.pmRoot, f.item.id), history.raw);
     });
   }
 });
 
 test("combined field and close success advances every owned native event", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) await t.test(name, async (sub) => {
-    const f = await fixture(sub);
+  await forEachFence(t, async (f, Fence) => {
     const fence = new Fence(sdk, f.pmRoot, "history-agent");
-    await fence.capture(f.item.id);
-    const head = fence.head(f.item.id);
+    const head = await captureHead(fence, f.item.id);
     await fence.update(f.item.id, { title: "Owned terminal title", status: "closed", closeReason: "Combined close" }, "combined-close");
     const item = (await f.pm.get(f.item.id)).item;
     assert.equal(item.title, "Owned terminal title");
@@ -345,18 +370,15 @@ test("combined field and close success advances every owned native event", async
 });
 
 test("successful owned dispatch refuses an unjournalled post-write edit", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) await t.test(name, async (sub) => {
-    const f = await fixture(sub);
+  await forEachFence(t, async (f, Fence) => {
     const fence = new Fence(sdk, f.pmRoot, "history-agent", async (id, options) => {
       const result = await f.pm.update(id, options);
       await peerWrite(f.pmRoot, id, { body: "Post-write peer" }, "document");
       return result;
     });
-    await fence.capture(f.item.id);
-    const head = fence.head(f.item.id);
+    const head = await captureHead(fence, f.item.id);
     await assert.rejects(fence.update(f.item.id, { title: "Owned title" }, "post-write-peer"), { kind: "sync_conflict" });
-    assert.deepEqual(fence.head(f.item.id), head);
-    assert.equal((await f.pm.get(f.item.id)).item.title, "Owned title");
+    await assertRefusedTitle(f, fence, head, "Owned title");
     await assert.rejects(fence.update(f.item.id, { body: "Stale" }, "post-write-retry"), (error: unknown) => {
       assert.deepEqual((error as NativeHistoryConflict).fields.body, { base: "", current: "Post-write peer" });
       return true;
@@ -365,14 +387,13 @@ test("successful owned dispatch refuses an unjournalled post-write edit", async 
 });
 
 test("unchecked host dispatch reports read-back fields without adopting its baseline", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const writes of [false, true]) await t.test(`${name}:${writes ? "write" : "no-op"}`, async (sub) => {
       const f = await fixture(sub);
       const fence = new Fence(sdk, f.pmRoot, "history-agent", async (id) => {
         if (writes) await peerWrite(f.pmRoot, id, { body: "Adapter body" }, "document");
       });
-      await fence.capture(f.item.id);
-      const head = fence.head(f.item.id);
+      const head = await captureHead(fence, f.item.id);
       await assert.rejects(fence.update(f.item.id, { title: "Unchecked title" }, "unchecked-evidence"), (error: unknown) => {
         assert.ok(error instanceof Error);
         const conflict = error as NativeHistoryConflict;
@@ -381,8 +402,7 @@ test("unchecked host dispatch reports read-back fields without adopting its base
         assert.deepEqual(conflict.fields, writes ? { body: { base: "", current: "Adapter body" } } : {});
         return true;
       });
-      assert.deepEqual(fence.head(f.item.id), head);
-      assert.equal((await f.pm.get(f.item.id)).item.title, "Initial");
+      await assertRefusedTitle(f, fence, head, "Initial");
       if (writes) await assert.rejects(fence.update(f.item.id, { body: "Adapter body" }, "unchecked-retry"), (error: unknown) => {
         assert.deepEqual((error as NativeHistoryConflict).fields.body, { base: "", current: "Adapter body" });
         return true;
@@ -392,28 +412,27 @@ test("unchecked host dispatch reports read-back fields without adopting its base
 });
 
 test("decision-bound revision guards advance own lifecycle writes but refuse the next peer revision", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) await t.test(name, async (sub) => {
+  for (const [name, Fence] of fenceImplementations) await t.test(name, async (sub) => {
     const f = await fixture(sub);
     let history: string | null | undefined;
     const fence = new Fence(sdk, f.pmRoot, "history-agent", async (id, options) => {
       await f.pm.update(id, { ...options, status: "closed", closeReason: "Owned close", title: "Owned title" });
       await f.pm.update(id, { ...options, description: "Owned follow-up", title: "Owned title" });
       await peerWrite(f.pmRoot, id, { title: "Peer after own writes" });
-      history = (await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, id), id)).raw;
+      history = await rawHistory(f.pmRoot, id);
       return f.pm.update(id, options);
     });
-    await fence.capture(f.item.id);
-    await assert.rejects(fence.update(f.item.id, { title: "Stale final title" }, "revision-own-advance"), { kind: "sync_conflict", item: f.item.id });
+    await assertFirstWriteRefused(fence, f.item.id, { title: "Stale final title" }, "revision-own-advance");
     const item = (await f.pm.get(f.item.id)).item;
     assert.equal(item.status, "closed", "successful owned close is retained");
     assert.equal(item.description, "Owned follow-up", "scope advances for the second owned write");
     assert.equal(item.title, "Peer after own writes", "the third write cannot adopt an ordinary peer");
-    assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, history);
+    assert.equal(await rawHistory(f.pmRoot, f.item.id), history);
   });
 });
 
 test("review lifecycle property accepts every native event in an owned transition and refuses every later peer event", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) {
+  for (const [name, Fence] of fenceImplementations) {
     for (const assignment of [undefined, "mapped-agent"]) await t.test(`${name}:${assignment ?? "unassigned"}`, async (sub) => {
       const f = await fixture(sub);
       if (assignment !== undefined) await f.pm.update(f.item.id, { assignee: assignment });
@@ -435,10 +454,10 @@ test("review lifecycle property accepts every native event in an owned transitio
       await fence.update(f.item.id, { assignee: "mapped-agent" }, "review-mapped-assignment");
       await f.pm.update(f.item.id, { unset: ["assignee"] });
       const peer = (await f.pm.listAllComplete()).items.find((item) => item.id === f.item.id)!;
-      const before = (await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw;
+      const before = await rawHistory(f.pmRoot, f.item.id);
       await assert.rejects(fence.update(f.item.id, { assignee: "mapped-agent" }, "review-stale-assignment"), { kind: "sync_conflict" });
       assert.deepEqual((await f.pm.listAllComplete()).items.find((item) => item.id === f.item.id), peer);
-      assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, before);
+      assert.equal(await rawHistory(f.pmRoot, f.item.id), before);
     });
   }
 });
@@ -471,10 +490,10 @@ test("forward-only reviewer cycle fixture never restores a now-invalid parent", 
     let current: string | undefined = row.id;
     while (current !== undefined) { assert.ok(!seen.has(current), "no persisted hierarchy cycle"); seen.add(current); current = rows.find((item) => item.id === current)?.parent; }
   }
-  const before = (await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw;
+  const before = await rawHistory(f.pmRoot, f.item.id);
   const retry = new NativeWriteFence(sdk, f.pmRoot, "history-agent");
   await retry.capture(f.item.id);
-  assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, before, "replanning never replays compensation");
+  assert.equal(await rawHistory(f.pmRoot, f.item.id), before, "replanning never replays compensation");
 });
 
 test("forward-only prewrite comparisons name fields and leave every peer value intact", async (t) => {
@@ -532,10 +551,10 @@ test("birth witnesses accept the exact native create receipt and reject absent o
   await fence.captureCreated(f.item);
   assert.equal(fence.head(f.item.id).length, 1);
   assert.deepEqual(fence.head(f.item.id), await nativeHead(sdk, f.pmRoot, f.item.id));
-  const before = (await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw;
+  const before = await rawHistory(f.pmRoot, f.item.id);
   await assert.rejects(fence.captureCreated({ ...f.item, title: "Not the SDK receipt" }), NativeHistoryConflict);
   await assert.rejects(fence.captureCreated({ ...f.item, id: "history-absent" }), NativeHistoryConflict);
-  assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, before);
+  assert.equal(await rawHistory(f.pmRoot, f.item.id), before);
 });
 
 test("birth witnesses preserve native create defaults, lifecycle states and creator receipts", async (t) => {
@@ -570,12 +589,12 @@ test("birth witness property refuses every nonempty fixed-clock peer edit set in
       if (sequence % 3 === 1) await sdk.mutateItemWithHistoryContext({ pmRoot: f.pmRoot, settings: await sdk.readSettings(f.pmRoot),
         id: f.item.id, author: "history-agent", op: "update", historyContext: { peer_birth_audit: true }, mutate: () => ({ changedFields: [] }) });
       const before = (await f.pm.get(f.item.id, { depth: "full" })).item;
-      const history = (await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw;
+      const history = await rawHistory(f.pmRoot, f.item.id);
       const fence = new NativeWriteFence(sdk, f.pmRoot, "history-agent");
       await assert.rejects(fence.captureCreated(f.item), NativeHistoryConflict);
       await assert.rejects(fence.update(f.item.id, { title: "Must not overwrite a peer" }, "birth-property"), NativeHistoryConflict);
       assert.deepEqual((await f.pm.get(f.item.id, { depth: "full" })).item, before);
-      assert.equal((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, f.item.id), f.item.id)).raw, history);
+      assert.equal(await rawHistory(f.pmRoot, f.item.id), history);
     } finally { sub.mock.timers.reset(); }
   });
   t.diagnostic("seed 0x6b17cafe: 32 post-birth peer edit sets, including ABA and immutable audit witnesses");
@@ -619,7 +638,7 @@ test("native history fence refuses unfenced targets and catches read-only ABA", 
 });
 
 test("all captured heads stay fenced when a later item changes outside the current selection", async (t) => {
-  for (const [name, Fence] of [["source", NativeWriteFence], ["built", BuiltNativeWriteFence]] as const) await t.test(name, async (sub) => {
+  for (const [name, Fence] of fenceImplementations) await t.test(name, async (sub) => {
     const f = await fixture(sub), other = (await f.pm.create({ type: "Task", title: "Other captured item" })).item;
     const fence = new Fence(sdk, f.pmRoot, "history-agent");
     await fence.assertAll();
@@ -650,7 +669,7 @@ test("native history fence accepts a legacy item-state-only birth record without
   await fence.update(id, { title: "Initial" }, "native-legacy-noop");
   await fence.update(id, { title: "Legacy works" }, "native-legacy");
   assert.equal((await f.pm.get(id)).item.title, "Legacy works");
-  assert.ok((await sdk.readHistorySnapshot(sdk.getHistoryPath(f.pmRoot, id), id)).raw!.startsWith(raw));
+  assert.ok((await rawHistory(f.pmRoot, id))!.startsWith(raw));
 });
 
 test("forward-only absent targets refuse, equivalent values add no synthetic history, and missing fields stay absent", async (t) => {

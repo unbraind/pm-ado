@@ -1,10 +1,11 @@
+import { assertRawOptionsRefused } from "./helpers/handler-refusal.ts";
 import { authoritativeDigest as snapshot, isRuntimeCacheEntry } from "./helpers/authoritative-digest.ts";
-import { listenOnLoopback } from "./helpers/http-fixture.ts";
-import { isolatedPackage, installFixtureExtension, fixtureItemPath, fixtureDirectory, packageRoot as repo } from "./helpers/package-runtime.ts";
+import { serveOnLoopback, writeJsonResponse, listenOnLoopback, closeServer } from "./helpers/http-fixture.ts";
+import { isolatedPackage, installFixtureExtension, fixtureItemPath, fixtureDirectory, fixtureNodeOnlyBin, packageRoot as repo } from "./helpers/package-runtime.ts";
 import { relocateNodePreloads, runCommand as run } from "./helpers/process-fixture.ts";
 /** REST metadata contracts, real host rendering and non-git SDK tracker checks. */
 import assert from "node:assert/strict";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -159,12 +160,9 @@ async function hostFixture(t: test.TestContext) {
   const f = fixture();
   const server = createServer(async (req, res) => {
     const response = await f.request(req.method!, `http://localhost${req.url}`, undefined, { Authorization: req.headers.authorization! });
-    res.writeHead(response.status, { "Content-Type": "application/json" }); res.end(response.body);
+    writeJsonResponse(res, response);
   });
-  const address = await listenOnLoopback(server);
-  // Register each cleanup as soon as its resource exists: a throw in init, create, install or the harness must
-  // not leak the directory or leave the listening server keeping the test process alive.
-  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  const address = await serveOnLoopback(t, server);
   const { root, cleanup } = fixtureDirectory("ado-contract-");
   t.after(cleanup);
   const pmRoot = join(root, ".agents/pm");
@@ -172,7 +170,7 @@ async function hostFixture(t: test.TestContext) {
   await pm.run("init", { prefix: "fixture" });
   const item = await pm.create({ title: "Synthetic task", type: "Task" });
   installFixtureExtension(pmRoot);
-  const noGit = join(root, "bin"); mkdirSync(noGit); symlinkSync(process.execPath, join(noGit, "node"));
+  const noGit = fixtureNodeOnlyBin(root);
   const env = { ...process.env, NODE_OPTIONS: relocateNodePreloads(process.env.NODE_OPTIONS ?? "", repo), ADO_ORG_URL: `http://127.0.0.1:${address.port}/example`, ADO_TOKEN: config.token, ADO_PROJECT: "Ignored implicit project", ADO_EXPORT_STATE_MAP: "{}", ADO_STATUS_MAP: "{}", PM_NO_UPDATE_CHECK: "1", PM_AUTHOR: "fixture-agent", GIT_CEILING_DIRECTORIES: tmpdir(), PATH: noGit };
   const harness = await createExtensionTestHarness(extension, { name: "pm-ado", capabilities: ["commands", "schema", "preflight"] });
   assert.deepEqual(harness.activation.failed, []);
@@ -256,23 +254,8 @@ test("handler validates configuration, maps and schema pins with typed shell exi
 /** Bypass host coercion to certify the exported handler's raw-value boundary. */
 test("direct contract handler refuses non-string project, type and fingerprint with typed shell exits", async (t) => {
   const f = await hostFixture(t), before = snapshot(f.pmRoot);
-  const previous = process.env, exit = process.exitCode;
-  process.env = f.env;
-  try {
-    for (const name of ["project", "type", "expectFingerprint", "expect-fingerprint"]) {
-      for (const value of [1, true]) {
-        const result = await runContractCommand({ command: "ado contract", args: [],
-          options: { project: config.project, [name]: value }, global: {}, pm_root: f.pmRoot,
-          sdk: createExtensionCommandSdk(f.pmRoot, f.pm) });
-        assert.equal("code" in result && result.code, "configuration", `${name}: ${value}`);
-        assert.equal("exit_code" in result && result.exit_code, 2);
-        assert.equal(process.exitCode, 2);
-        assert.ok("remedy" in result && result.remedy.length > 10);
-      }
-    }
-  } finally { process.env = previous; process.exitCode = exit; }
-  assert.equal(f.calls.length, 0);
-  assert.deepEqual(snapshot(f.pmRoot), before);
+  await assertRawOptionsRefused(f, "ado contract", runContractCommand, { project: config.project },
+    ["project", "type", "expectFingerprint", "expect-fingerprint"], before);
 });
 
 test("discovery refuses redirects while shared sync client transport preserves redirect following", async (t) => {
@@ -286,7 +269,7 @@ test("discovery refuses redirects while shared sync client transport preserves r
   });
   const address = await listenOnLoopback(server);
   const orgUrl = `http://127.0.0.1:${address.port}`;
-  t.after(async () => { await new Promise<void>((done) => server.close(() => done())); });
+  t.after(() => closeServer(server));
   const read = await new AdoClient({ ...config, orgUrl }, transport).request("GET", "/_apis/wit/fields?api-version=7.1");
   assert.deepEqual(read, { count: 0, value: [] }); assert.equal(followed, 1);
   const refusal = await f.command({ project: config.project }, false, { ADO_ORG_URL: orgUrl }) as { code: string; exit_code: number };
@@ -424,6 +407,15 @@ test("round-7 a native status added between schema and item reads remains a diag
   } finally { process.env = previous; process.exitCode = exit; }
 });
 
+/** Persist legacy bytes directly and return the actual decoded item and schema. */
+async function readLegacyContractItem(f: Awaited<ReturnType<typeof hostFixture>>, id: string, fields: Partial<runtimeSdk.ItemMetadata>, body: string) {
+  const settings = await runtimeSdk.readSettings(f.pmRoot);
+  const document = { metadata: { ...f.item.item, ...fields, id }, body };
+  writeFileSync(runtimeSdk.getItemPath(f.pmRoot, "Task", id, settings.item_format), runtimeSdk.serializeItemDocument(document, { schema: settings.schema }));
+  const legacy = (await f.pm.listAllComplete()).items.find((item) => item.id === id)!;
+  return { legacy, settings };
+}
+
 /** Legacy stored titles must be evaluated as the real export value without an extension SDK link. */
 test("review-46 required titles share export normalization through an SDK-free discovery context", async (t) => {
   const copied = isolatedPackage(t, join(repo, "dist"))("./index.js") as typeof built;
@@ -431,10 +423,7 @@ test("review-46 required titles share export normalization through an SDK-free d
     const f = await hostFixture(sub);
     await f.pm.update(f.item.item.id, { title: "Allowed title" });
     f.typeFields.find((field) => field.referenceName === "System.Title")!.allowedValues = title.trim() ? ["Allowed title", "none", "Cafe\u0301"] : [];
-    const settings = await runtimeSdk.readSettings(f.pmRoot), id = "fixture-legacy-title";
-    const document = { metadata: { ...f.item.item, id, title }, body: "Previously persisted title fixture" };
-    writeFileSync(runtimeSdk.getItemPath(f.pmRoot, "Task", id, settings.item_format), runtimeSdk.serializeItemDocument(document, { schema: settings.schema }));
-    const legacy = (await f.pm.listAllComplete()).items.find((item) => item.id === id)!;
+    const { legacy, settings } = await readLegacyContractItem(f, "fixture-legacy-title", { title }, "Previously persisted title fixture");
     assert.equal(legacy.title, title, "the legacy read must retain the actual stored spelling");
     const context = { sdk: runtimeSdk, schema: settings.schema, idPrefix: settings.id_prefix };
     const sent = azureFields(localValues(legacy, context), ["title"], STATE_MAP, context)["System.Title"];
@@ -454,10 +443,7 @@ test("review-46 legacy assignees share export normalization through an SDK-free 
   for (const assignee of ["Allowed assignee", "none", "null"]) await t.test(JSON.stringify(assignee), async (sub) => {
     const f = await hostFixture(sub);
     f.typeFields.find((field) => field.referenceName === "System.AssignedTo")!.allowedValues = ["Allowed assignee", ""];
-    const settings = await runtimeSdk.readSettings(f.pmRoot), id = "fixture-legacy-assignee";
-    const document = { metadata: { ...f.item.item, id, title: "Allowed title", assignee }, body: "Previously persisted assignment fixture" };
-    writeFileSync(runtimeSdk.getItemPath(f.pmRoot, "Task", id, settings.item_format), runtimeSdk.serializeItemDocument(document, { schema: settings.schema }));
-    const legacy = (await f.pm.listAllComplete()).items.find((item) => item.id === id)!;
+    const { legacy, settings } = await readLegacyContractItem(f, "fixture-legacy-assignee", { title: "Allowed title", assignee }, "Previously persisted assignment fixture");
     assert.equal(legacy.assignee, assignee, "the legacy read must retain the actual stored spelling");
     const context = { sdk: runtimeSdk, schema: settings.schema, idPrefix: settings.id_prefix };
     const sent = azureFields(localValues(legacy, context), ["assignee"], STATE_MAP, context)["System.AssignedTo"];

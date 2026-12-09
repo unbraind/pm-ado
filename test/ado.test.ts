@@ -55,15 +55,12 @@ const CONFIG = { orgUrl: "https://dev.azure.com/contoso", project: "Fabrikam", t
 
 /** Build a transport that records calls and replays scripted responses. */
 function recordingTransport(responses: readonly { status: number; body: string }[]) {
-  const calls: { method: string; url: string; body: string | undefined; headers: Readonly<Record<string, string>> }[] = [];
   let index = 0;
-  const transport = async (method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>) => {
-    calls.push({ method, url, body, headers });
+  return recordServiceCalls(async () => {
     const response = responses[Math.min(index, responses.length - 1)]!;
     index += 1;
     return response;
-  };
-  return { transport, calls };
+  });
 }
 
 /**
@@ -76,10 +73,8 @@ function recordingTransport(responses: readonly { status: number; body: string }
  */
 function statefulService(itemId: number, initialRev: number, initialFields: Record<string, unknown> = {}) {
   let rev = initialRev;
-  let fields = { ...initialFields };
-  const calls: { method: string; url: string; body: string | undefined; headers: Readonly<Record<string, string>> }[] = [];
-  const transport = async (method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>) => {
-    calls.push({ method, url, body, headers });
+  const fields = { ...initialFields };
+  const { calls, transport } = recordServiceCalls(async (method, url, body) => {
     if (method === "PATCH") {
       const patch = JSON.parse(body!) as JsonPatchOperation[];
       const testOp = patch[0];
@@ -98,8 +93,18 @@ function statefulService(itemId: number, initialRev: number, initialFields: Reco
       return { status: 200, body: JSON.stringify({ value: [{ id: itemId, rev, fields }] }) };
     }
     return { status: 200, body: "{}" };
-  };
+  });
   return { transport, calls, getRev: () => rev, getFields: () => fields };
+}
+
+/** Decorate an in-memory service with a transcript of requests and headers. */
+function recordServiceCalls(respond: AdoTransport) {
+  const calls: { method: string; url: string; body: string | undefined; headers: Readonly<Record<string, string>> }[] = [];
+  const transport: AdoTransport = (method, url, body, headers) => {
+    calls.push({ method, url, body, headers });
+    return respond(method, url, body, headers);
+  };
+  return { calls, transport };
 }
 
 /**
@@ -109,16 +114,13 @@ function statefulService(itemId: number, initialRev: number, initialFields: Reco
  * always reports that revision and the conflict error carries both.
  */
 function alwaysConflictService(itemId: number, currentRev: number) {
-  const calls: { method: string; url: string; body: string | undefined; headers: Readonly<Record<string, string>> }[] = [];
-  const transport = async (method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>) => {
-    calls.push({ method, url, body, headers });
+  return recordServiceCalls(async (method, url) => {
     if (method === "PATCH") return { status: 412, body: "" };
     if (method === "POST" && url.includes("workitemsbatch")) {
       return { status: 200, body: JSON.stringify({ value: [{ id: itemId, rev: currentRev, fields: {} }] }) };
     }
     return { status: 200, body: "{}" };
-  };
-  return { transport, calls };
+  });
 }
 
 /** Classify expected command failures consistently while retaining message-specific assertions at each call site. */
@@ -573,17 +575,17 @@ test("CommandError carries the exit code pm's runtime needs to exit cleanly once
   assert.equal(new CommandError("x").name, "CommandError");
 });
 
-let harness: ExtensionTestHarness | undefined;
+let harness: Promise<ExtensionTestHarness> | undefined;
 
 /** Activate the extension once through pm's real engine and reuse it. */
-async function getHarness(): Promise<ExtensionTestHarness> {
-  if (!harness) {
-    harness = await createExtensionTestHarness(extension, {
-      name: "pm-ado",
-      capabilities: ["commands", "schema", "importers", "hooks", "preflight"],
-    });
-    assert.deepEqual(harness.activation.failed, [], "activation must not fail");
-  }
+function getHarness(): Promise<ExtensionTestHarness> {
+  harness ??= createExtensionTestHarness(extension, {
+    name: "pm-ado",
+    capabilities: ["commands", "schema", "importers", "hooks", "preflight"],
+  }).then((active) => {
+    assert.deepEqual(active.activation.failed, [], "activation must not fail");
+    return active;
+  });
   return harness;
 }
 
@@ -796,6 +798,20 @@ test("typed relation guidance requires a successful fresh import before export",
   assert.match(recovery, /Leave the whole plan paused if any operation still depends on an unresolved discrepancy or an incomplete view of either endpoint/u);
 });
 
+/** Let one SDK update complete, then fail subsequent writes without rolling it back. */
+function refuseLaterRelationWrites(pm: PmClient) {
+  const update = pm.update.bind(pm);
+  let completed: string | undefined;
+  pm.update = (id, options) => {
+    if (completed) return Promise.reject(new Error("later endpoint refused"));
+    return update(id, options).then((result) => {
+      completed = id;
+      return result;
+    });
+  };
+  return { completed: () => completed, restore: () => { pm.update = update; } };
+}
+
 for (const implementation of [
   { name: "source", importRelations, exportRelations, AdoClient, CommandError },
   { name: "built", importRelations: built.importRelations, exportRelations: built.exportRelations, AdoClient: built.AdoClient, CommandError: built.CommandError },
@@ -832,18 +848,16 @@ for (const implementation of [
       }
       return write(id, options);
     };
-    await assert.rejects(implementation.importRelations([
+    const incoming = [
       { id: 1, rev: 1, fields: {}, relations: [edge("System.LinkTypes.Hierarchy-Reverse", 4)] },
       { id: 2, rev: 1, fields: {}, relations: [edge("System.LinkTypes.Hierarchy-Reverse", 4)] },
-    ], CONFIG.orgUrl, identities, pm), (error: unknown) => error === failure);
+    ];
+    await assert.rejects(implementation.importRelations(incoming, CONFIG.orgUrl, identities, pm), (error: unknown) => error === failure);
     assert.equal(calls, 2, "no automatic restoration call may follow the refusal");
     assert.deepEqual(new Map((await pm.listAllComplete()).items.map((item) => [item.id, item.parent])), beforeFailure);
     assert.equal([...beforeFailure!.values()].filter((parent) => parent !== undefined).length, 1, "one forward parent stays durable");
-    pm.update = write;
-    const result = await implementation.importRelations([
-      { id: 1, rev: 1, fields: {}, relations: [edge("System.LinkTypes.Hierarchy-Reverse", 4)] },
-      { id: 2, rev: 1, fields: {}, relations: [edge("System.LinkTypes.Hierarchy-Reverse", 4)] },
-    ], CONFIG.orgUrl, identities, pm);
+    Object.assign(pm, { update: write });
+    const result = await implementation.importRelations(incoming, CONFIG.orgUrl, identities, pm);
     assert.equal(result.updated.length, 1, "a fresh plan finishes only the missing endpoint");
     assert.equal((await pm.get(ids[0]!)).item.parent, ids[3]);
     assert.equal((await pm.get(ids[1]!)).item.parent, ids[3]);
@@ -854,16 +868,10 @@ for (const implementation of [
     const fixture = relationService([1, 2].map((id) => ({ id, rev: 1, fields: {}, relations: [edge(hierarchy, 4)] })));
     const client = new implementation.AdoClient(CONFIG, fixture.transport);
     const first = await client.getWorkItems([1, 2]);
-    const update = pm.update.bind(pm);
-    let completed: string | undefined;
-    pm.update = async (id, options) => {
-      if (completed) throw new Error("later endpoint refused");
-      const result = await update(id, options);
-      completed = id;
-      return result;
-    };
+    const writes = refuseLaterRelationWrites(pm);
     await assert.rejects(implementation.importRelations(first, CONFIG.orgUrl, identities, pm), /later endpoint refused/u);
-    pm.update = update;
+    writes.restore();
+    const completed = writes.completed();
     const moved = first.find((item) => identities.get(item.id) === completed)!;
     assert.equal((await pm.get(completed!)).item.parent, identities.get(4));
     fixture.items.set(moved.id, { ...moved, rev: 2, relations: [edge(hierarchy, 3)] });
@@ -900,16 +908,10 @@ for (const implementation of [
       ]);
       const client = new implementation.AdoClient(CONFIG, fixture.transport);
       const first = await client.getWorkItems([1, 2, 3]);
-      const update = pm.update.bind(pm);
-      let committed: string | undefined;
-      pm.update = async (id, options) => {
-        if (committed) throw new Error("later endpoint refused");
-        const result = await update(id, options);
-        committed = id;
-        return result;
-      };
+      const writes = refuseLaterRelationWrites(pm);
       await assert.rejects(implementation.importRelations(first, CONFIG.orgUrl, identities, pm, custom), /later endpoint refused/u);
-      pm.update = update;
+      writes.restore();
+      const committed = writes.completed();
       assert.ok(committed, "the first local relation write must survive the failure");
       const deleted = first.find((item) => identities.get(item.id) === committed);
       assert.ok(deleted);

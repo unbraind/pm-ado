@@ -1,4 +1,4 @@
-import { listenOnLoopback } from "../test/helpers/http-fixture.ts";
+import { listenOnLoopback, closeServer, readRequestBody } from "../test/helpers/http-fixture.ts";
 /** Compare built packages over disposable copies of public tracker snapshots. */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -129,9 +129,8 @@ async function compare(baseline: string, trackers: string[]): Promise<void> {
   const scratch = await mkdtemp(join(tmpdir(), "ado-sdk-differential-"));
   const remote = new Map<number, AdoWorkItem>();
   const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) as { ids?: number[] } : {};
+    const raw = await readRequestBody(req);
+    const body = raw === undefined ? {} : JSON.parse(raw) as { ids?: number[] };
     res.setHeader("Content-Type", "application/json");
     if (req.url!.endsWith("/__fixture_diverge")) {
       remote.get(1)!.fields["System.Title"] = "Differential remote title"; remote.get(1)!.rev = 2; res.end("{}");
@@ -210,7 +209,7 @@ async function compare(baseline: string, trackers: string[]): Promise<void> {
     }
     console.log(`PASS: ${trackers.length} public corpora, ${total} real items, ${trackers.length * 7} differential comparisons; intentional differences: native history plan witness, forward SDK audit markers, path ordering, three native events instead of one, and internal per-key revision/presence coordinates; synced base values and net patch identical; mutation timestamps normalized.`);
   } finally {
-    await new Promise<void>((done) => server.close(() => done()));
+    await closeServer(server);
     // Undo read-only fixture permissions before portable cleanup.
     await rm(scratch, { recursive: true, force: true });
   }

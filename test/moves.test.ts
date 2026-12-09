@@ -1,9 +1,11 @@
-import { installFixtureExtension, fixtureItemPath, fixtureDirectory, packageRoot as repo } from "./helpers/package-runtime.ts";
+import { assertRawOptionsRefused } from "./helpers/handler-refusal.ts";
+import { serveOnLoopback, writeJsonResponse, readRequestBody } from "./helpers/http-fixture.ts";
+import { installFixtureExtension, fixtureItemPath, fixtureDirectory, fixtureNodeOnlyBin, packageRoot as repo } from "./helpers/package-runtime.ts";
 import { authoritativeDigest as snapshot } from "./helpers/authoritative-digest.ts";
 import { relocateNodePreloads, runCommand as run } from "./helpers/process-fixture.ts";
 /** Real SDK trackers, deterministic Azure rule validation, bounded reads and installed no-git CLI. */
 import assert from "node:assert/strict";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -166,18 +168,16 @@ test("maximum explicit backlog has bounded requests; relation fanout refuses wit
 async function host(t: test.TestContext) {
   const f = await fixture(t);
   const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    const response = await f.request(req.method!, `${f.config.orgUrl}${req.url}`, chunks.length ? Buffer.concat(chunks).toString() : undefined,
+    const body = await readRequestBody(req);
+    const response = await f.request(req.method!, `${f.config.orgUrl}${req.url}`, body,
       { Authorization: req.headers.authorization!, "Content-Type": req.headers["content-type"]! });
-    res.writeHead(response.status, { "Content-Type": "application/json" }); res.end(response.body);
+    writeJsonResponse(res, response);
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  t.after(() => new Promise<void>((done) => server.close(() => done())));
-  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const address = await serveOnLoopback(t, server);
   f.config.orgUrl = `http://127.0.0.1:${address.port}`;
   installFixtureExtension(f.pmRoot);
   await f.pm.update(f.options.ids[0]!, { field: ["ado_id=1", `ado_org_url=${f.config.orgUrl}`, "ado_project=Example"] });
-  const bin = join(f.root, "bin"); mkdirSync(bin); symlinkSync(process.execPath, join(bin, "node"));
+  const bin = fixtureNodeOnlyBin(f.root);
   const env = { ...process.env, NODE_OPTIONS: relocateNodePreloads(process.env.NODE_OPTIONS ?? "", repo), ADO_ORG_URL: f.config.orgUrl, ADO_PROJECT: f.config.project, ADO_TOKEN: f.config.token, PM_AUTHOR: "fixture-agent", PM_NO_UPDATE_CHECK: "1", GIT_CEILING_DIRECTORIES: tmpdir(), PATH: bin };
   const harness = await createExtensionTestHarness(extension, { name: "pm-ado", capabilities: ["commands", "schema", "preflight"] });
   /** Invoke the actual registered handler with real SDK binding and restored process globals. */
@@ -207,23 +207,8 @@ test("installed no-git CLI and SDK command render compact JSON/TOON and preserve
 /** Bypass host coercion to certify every raw string option at the exported boundary. */
 test("direct move handler refuses non-string selections and guards with typed shell exits", async (t) => {
   const f = await host(t), before = snapshot(f.pmRoot);
-  const previous = process.env, exit = process.exitCode;
-  process.env = f.env;
-  try {
-    for (const name of ["project", "items", "areaPath", "iterationPath", "type", "expectFingerprint", "expect-fingerprint"]) {
-      for (const value of [1, true]) {
-        const result = await runMoveCommand({ command: "ado move-preview", args: [],
-          options: { project: "Example", items: f.options.ids.join(","), areaPath: "Example\\New", [name]: value },
-          global: {}, pm_root: f.pmRoot, sdk: createExtensionCommandSdk(f.pmRoot, f.pm) });
-        assert.equal("code" in result && result.code, "configuration", `${name}: ${value}`);
-        assert.equal("exit_code" in result && result.exit_code, 2);
-        assert.equal(process.exitCode, 2);
-        assert.ok("remedy" in result && result.remedy.length > 10);
-      }
-    }
-  } finally { process.env = previous; process.exitCode = exit; }
-  assert.equal(f.calls.length, 0);
-  assert.deepEqual(snapshot(f.pmRoot), before);
+  await assertRawOptionsRefused(f, "ado move-preview", runMoveCommand, { project: "Example", items: f.options.ids.join(","), areaPath: "Example\\New" },
+    ["project", "items", "areaPath", "iterationPath", "type", "expectFingerprint", "expect-fingerprint"], before);
 });
 
 test("host refuses malformed options, missing binding/credentials, schema drift and failed SDK reads", async (t) => {
@@ -282,14 +267,13 @@ test("round-7 move selection bounds and native lookup failures refuse before Azu
 
 test("blank move selection tokens refuse before any SDK lookup", async (t) => {
   const f = await host(t);
-  const sdk = (await import("@unbrained/pm-cli/sdk")).createExtensionCommandSdk(f.pmRoot, f.pm);
+  const sdk = createExtensionCommandSdk(f.pmRoot, f.pm);
   const get = t.mock.method(f.pm, "get", () => { throw new Error("unexpected SDK lookup"); });
   const list = t.mock.method(f.pm, "listAllComplete", () => { throw new Error("unexpected SDK snapshot"); });
   const previous = process.env, exit = process.exitCode;
   process.env = { ...f.env };
   try {
     for (const items of [",", "a,b,", "a,,b", " ", "a, ,b", ""]) {
-      const { runMoveCommand } = await import("../moves.ts");
       const result = await runMoveCommand({ command: "ado move-preview", args: [], global: {}, pm_root: f.pmRoot, sdk,
         options: { project: "Example", items, areaPath: "Example\\New" } });
       assert.equal("code" in result && result.code, "selection", JSON.stringify(result));
@@ -421,7 +405,7 @@ test("artifact plan resolves a configured GUID and still refuses a foreign respo
   const metadataEndpoint = `projects/${projectId}`;
   const config = { ...f.config, project };
   await f.pm.update(id, { field: [`ado_project=${project}`] });
-  f.env.ADO_PROJECT = project;
+  Object.assign(f.env, { ADO_PROJECT: project });
   f.overrides.set(metadataEndpoint, { status: 200, body: JSON.stringify({ id: project, name: "Example" }) });
 
   const { stdout } = await f.cli(["--items", id, "--json"], "artifact-plan");

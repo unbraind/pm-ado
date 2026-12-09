@@ -1,7 +1,7 @@
 import { testDepth } from "./support/depth.ts";
 import { relocateNodePreloads } from "./helpers/process-fixture.ts";
 import { applyFixtureRelation } from "./helpers/relation-fixture.ts";
-import { listenOnLoopback } from "./helpers/http-fixture.ts";
+import { listenOnLoopback, closeServer, readRequestBody } from "./helpers/http-fixture.ts";
 import { isolatedPackage } from "./helpers/package-runtime.ts";
 /** Real host commands against a local Azure REST subset and disposable SDK trackers. */
 import assert from "node:assert/strict";
@@ -10,16 +10,16 @@ import { execFile, fork } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { createRequire } from "node:module";
 import type * as Package from "../index.ts";
+import type * as Sync from "../sync.ts";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 import * as runtimeSdk from "@unbrained/pm-cli/sdk";
 import { PmClient, createExtensionCommandSdk, runWithActiveExtensions, resolveRuntimeStatusRegistry, readSettings } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension, { type AdoWorkItem, type AdoRelation, type JsonPatchOperation } from "../index.ts";
-import { buildWiql, localValues, remoteValues, IMPORT_STATE_MAP, stateMap, azureFields, ADO_FIELD_MAP, runSyncCommand, readLocalAgreement, type SyncCommandResult } from "../sync.ts";
+import extension, { AdoClient, CommandError, EXIT_CODE, AdoResolutionService, ResolutionRefusal, RevisionConflict, resolutionDigest, resolutionFields, STATE_MAP, type ResolutionPlan, type ResolutionObserver, type AdoWorkItem, type AdoRelation, type JsonPatchOperation } from "../index.ts";
+import { transport, buildWiql, localValues, remoteValues, IMPORT_STATE_MAP, stateMap, azureFields, ADO_FIELD_MAP, runSyncCommand, readLocalAgreement, type SyncCommandResult } from "../sync.ts";
 import { NativeWriteFence, NativeHistoryConflict } from "../history-fence.ts";
 import { runSyncCommand as runBuiltSyncCommand } from "../dist/sync.js";
 
@@ -27,6 +27,7 @@ import { SyncOutbox, isProtocolTag, type OutboxState, type SyncBoundary, type Sy
 
 const run = promisify(execFile);
 const repo = resolve(import.meta.dirname, "..");
+const syncImplementations = [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const;
 const cli = join(repo, "node_modules/@unbrained/pm-cli/dist/cli.js");
 
 test("round-8 resolution portable and legacy plans reject fixed-clock edits including ABA", async (t) => {
@@ -34,7 +35,7 @@ test("round-8 resolution portable and legacy plans reject fixed-clock edits incl
     const { f, item } = await importedFixture(sub);
     sub.mock.timers.enable({ apis: ["Date"], now: new Date(item.updated_at) });
     try {
-      f.items.get(1)!.fields["System.Title"] = "Remote decision"; f.items.get(1)!.rev++;
+      advanceAzureFields(f, 1, { "System.Title": "Remote decision" });
       const service = resolver(f), plan = choices(await service.plan(item.id), "remote");
       const inspectedLength = plan.local.head!.length;
       if (!legacy && edit === "ordinary") {
@@ -57,45 +58,36 @@ test("round-8 resolution portable and legacy plans reject fixed-clock edits incl
 });
 
 test("round-8 fresh legacy headless plans apply and replay without extra native edits", async (t) => {
-  const f = await fixture(t);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm), service = resolver(f);
-  f.items.get(1)!.fields["System.Title"] = "Reviewed legacy change"; f.items.get(1)!.rev++;
+  const { f, item } = await importedFixture(t);
+  const service = resolver(f);
+  advanceAzureFields(f, 1, { "System.Title": "Reviewed legacy change" });
   const plan = choices(await service.plan(item.id), "remote");
   delete plan.local.head;
   await assertAppliedReplay(f, service, plan);
 });
 
 test("round-8 resolution agreement refuses a fixed-clock edit after settlement read-back", async (t) => {
-  const f = await fixture(t);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm), service = resolver(f);
-  f.items.get(1)!.fields["System.Title"] = "Reviewed remote change"; f.items.get(1)!.rev++;
+  const { f, item } = await importedFixture(t);
+  const service = resolver(f);
+  advanceAzureFields(f, 1, { "System.Title": "Reviewed remote change" });
   const plan = choices(await service.plan(item.id), "remote");
   t.mock.timers.enable({ apis: ["Date"], now: new Date(item.updated_at) });
-  let edited = false;
-  f.afterBatch(async () => {
-    if (!edited && (await f.pm.get(item.id)).item.ado_resolution_receipt !== undefined) {
-      edited = true; await f.pm.update(item.id, { title: "Concurrent settled edit" });
-    }
-  });
+  const edited = afterResolutionReceipt(f, async () => { await f.pm.update(item.id, { title: "Concurrent settled edit" }); });
   try {
     await assert.rejects(service.apply(plan), { code: "stale_local" });
-    assert.equal(edited, true);
+    assert.equal(edited(), true);
     assert.equal((await f.pm.get(item.id)).item.title, "Concurrent settled edit");
   } finally { t.mock.timers.reset(); }
 });
 
 test("round-8 sync preserves native claim refusals and unavailable SDK diagnostics", async (t) => {
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) await t.test(name, async (sub) => {
-    const f = await fixture(sub, [workItem(1, { "System.AssignedTo": "peer-agent" })]);
-    assert.equal((await f.command("import")).ok, true);
-    const item = await row(f.pm);
+  for (const [name, implementation] of syncImplementations) await t.test(name, async (sub) => {
+    const { f, item } = await importedFixture(sub, [workItem(1, { "System.AssignedTo": "peer-agent" })]);
     await f.pm.claim(item.id, { author: "peer-agent", force: true });
     assert.deepEqual(localValues((await f.pm.listAllComplete()).items.find((row) => row.id === item.id)!), localValues(item), "ownership metadata changes no synced field before planning");
     const settings = await runtimeSdk.readSettings(f.pmRoot);
     await runtimeSdk.writeSettings(f.pmRoot, { ...settings, governance: { ...settings.governance, preset: "custom", ownership_enforcement: "strict" } });
-    f.items.get(1)!.fields["System.Title"] = "Refused remote change"; f.items.get(1)!.rev++;
+    advanceAzureFields(f, 1, { "System.Title": "Refused remote change" });
     const before = snapshot(f.pmRoot), result = await f.observed("import", () => {}, {}, undefined, implementation);
     assert.equal(result.code, "ADO_CONFLICT", JSON.stringify(result));
     assert.equal(result.exit_code, 4);
@@ -111,8 +103,7 @@ test("round-8 sync preserves native claim refusals and unavailable SDK diagnosti
 
 test("round-8 legacy prepared decisions without remote projections retain raw PATCH compatibility", async (t) => {
   const { f, item, service, reviewed } = await legacyLocalDecision(t);
-  await assert.rejects(resolver(f, () => { throw new Error("Interrupted legacy prepare"); }).apply(reviewed), { code: "ado_partial_apply" });
-  const pending = JSON.parse(String((await f.pm.get(item.id)).item.ado_resolution_intent)) as Record<string, unknown>;
+  const pending = await interruptedLegacyPrepare(f, item.id, reviewed) as Record<string, unknown>;
   delete pending.remote_values;
   await runtimeSdk.mutateItemWithHistoryContext({ pmRoot: f.pmRoot, settings: await readSettings(f.pmRoot), id: item.id,
     author: "fixture-agent", op: "update", historyContext: { ado_resolution_prepare: pending.plan_id },
@@ -244,9 +235,8 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
   const responses = new Map<string, unknown>();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://fixture.invalid");
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown> & JsonPatchOperation[] : undefined;
+    const raw = await readRequestBody(req);
+    const body = raw === undefined ? undefined : JSON.parse(raw) as Record<string, unknown> & JsonPatchOperation[];
     requests.push({ method: req.method!, path: req.url!, body });
     for (const item of items.values()) revisions.set(`${item.id}:${item.rev}`, structuredClone(item));
     assert.equal(url.searchParams.get("api-version"), "7.1");
@@ -254,6 +244,13 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
     res.setHeader("Content-Type", "application/json");
     /** Send the service response once. */
     const send = (status: number, value: unknown) => { res.statusCode = status; res.end(JSON.stringify(value)); };
+    /** Emit the chosen lost or malformed receipt after the fixture durably accepted a write. */
+    const respondAfterWrite = (effect: unknown, malformedStatus: number, status: number, item: AdoWorkItem) => {
+      if (effect === "network-after") { req.socket.destroy(); return; }
+      if (effect === "server-after") { send(503, { message: "Response unavailable after acceptance" }); return; }
+      if (effect === "malformed") { res.statusCode = malformedStatus; res.end("not JSON"); return; }
+      send(status, omitRelations ? { ...item, relations: undefined } : item);
+    };
     if (responses.has(url.pathname.split("/").at(-1)!)) { send(200, responses.get(url.pathname.split("/").at(-1)!)); return; }
     if (patchStatus && req.method === "PATCH") { send(patchStatus, { message: "Write refused", typeKey: "RuleValidationException", errorCode: 0, eventId: 0 }); return; }
     if (writeStatus && (req.method === "PATCH" || url.pathname.includes("/workitems/"))) { send(writeStatus, { message: "Write refused", typeKey: "RuleValidationException", errorCode: 0, eventId: 0 }); return; }
@@ -292,10 +289,7 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
       const item = workItem(id, { ...fields, "System.WorkItemType": tail.slice(1) });
       items.set(id, item); revisions.set(`${id}:${item.rev}`, structuredClone(item));
       await afterCreate?.();
-      if (effect === "network-after") { req.socket.destroy(); return; }
-      if (effect === "server-after") { send(503, { message: "Response unavailable after acceptance" }); return; }
-      if (effect === "malformed") { res.statusCode = 201; res.end("not JSON"); return; }
-      send(200, omitRelations ? { ...item, relations: undefined } : item); return;
+      respondAfterWrite(effect, 201, 200, item); return;
     }
     assert.equal(req.method, "PATCH");
     const current = items.get(Number(tail))!;
@@ -320,15 +314,12 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
     items.set(next.id, next);
     revisions.set(`${next.id}:${next.rev}`, structuredClone(next));
     await afterPatch?.(next);
-    if (effect === "network-after") { req.socket.destroy(); return; }
-    if (effect === "server-after") { send(503, { message: "Response unavailable after acceptance" }); return; }
-    if (effect === "malformed") { res.statusCode = 200; res.end("not JSON"); return; }
-    send(afterPatchStatus, omitRelations ? { ...next, relations: undefined } : next);
+    respondAfterWrite(effect, 200, afterPatchStatus, next);
   });
   const address = await listenOnLoopback(server);
   const org = `http://127.0.0.1:${address.port}/organization`;
   const root = mkdtempSync(join(tmpdir(), "ado-command-"));
-  t.after(async () => { await new Promise<void>((done) => server.close(() => done())); rmSync(root, { recursive: true, force: true }); });
+  t.after(async () => { await closeServer(server); rmSync(root, { recursive: true, force: true }); });
   const pmRoot = join(root, ".agents/pm");
   const pm = new PmClient({ cwd: root, pmRoot, author: "fixture-agent" });
   await pm.run("init", { prefix: "fixture" });
@@ -391,7 +382,7 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
     failWrite: (status: number) => { writeStatus = status; },
     vanish: () => { vanish = true; },
     omitRelations: () => { omitRelations = true; },
-    disconnect: () => new Promise<void>((done) => server.close(() => done())),
+    disconnect: () => closeServer(server),
     race: () => { race = true; }, fail: (status: number) => { failStatus = status; }, omit: () => { omit = true; } };
 }
 
@@ -440,6 +431,197 @@ async function importedFixture(t: test.TestContext, initial?: AdoWorkItem[]) {
   return { f, rows, item: rows[0]! };
 }
 
+type SyncFixture = Awaited<ReturnType<typeof fixture>>;
+
+/** Include the SDK-free copy to cover caller-anchored loading alongside source and build. */
+function allSyncImplementations(t: test.TestContext) {
+  const unlinked = isolatedPackage(t, join(repo, "dist"))("./sync.js") as typeof Sync;
+  return [...syncImplementations, ["unlinked", unlinked.runSyncCommand]] as const;
+}
+
+/** Lose only the receipt after a real accepted sync PATCH. */
+async function interruptAcceptedSyncPatch(f: SyncFixture, message: string, options: Record<string, unknown>, implementation?: typeof runSyncCommand) {
+  let hit = false;
+  await f.observed("sync", (event) => {
+    if (event.boundary === "remote" && event.phase === "after" && event.operation.startsWith("PATCH")) {
+      hit = true;
+      throw new Error(message);
+    }
+  }, options, undefined, implementation);
+  assert.equal(hit, true);
+}
+
+/** Run close scenarios from both starting states with no assigned Azure identity. */
+async function forEachCloseOrigin(t: test.TestContext, scenario: (loaded: Awaited<ReturnType<typeof importedFixture>>, initial: string) => Promise<void>) {
+  for (const initial of ["New", "Closed"]) {
+    await t.test(initial, async (sub) => scenario(await importedFixture(sub, [workItem(1, {
+      "System.State": initial, "System.AssignedTo": "",
+    })]), initial));
+  }
+}
+
+/** Apply the canonical alias and one remote field revision in the same fixture step. */
+function stageCanonicalClose(f: SyncFixture, title: string) {
+  f.env.ADO_STATUS_MAP = JSON.stringify({ ...IMPORT_STATE_MAP, Closed: "CLOSED" });
+  advanceAzureFields(f, 1, { "System.State": "Closed", "System.Title": title });
+}
+
+/** Make one revisioned change to the reference Azure fixture. */
+function advanceAzureFields(f: SyncFixture, id: number, fields: Record<string, unknown>) {
+  const item = f.items.get(id)!;
+  Object.assign(item.fields, fields);
+  item.rev++;
+}
+
+/** Address a relation endpoint on the fixture's own Azure organization. */
+function azureLink(f: Pick<SyncFixture, "org">, rel: string, id: number): AdoRelation {
+  return { rel, url: `${f.org}/_apis/wit/workItems/${id}` };
+}
+
+/** Replace the selected remote graph, advancing its revision only for a later edit. */
+function setAzureLinks(f: SyncFixture, id: number, links: AdoRelation[], advance = false) {
+  const item = f.items.get(id)!;
+  item.relations = links;
+  if (advance) item.rev++;
+}
+
+/** Model a paired hierarchy where Azure supplies both endpoints. */
+function linkAzureParentAndChild(f: SyncFixture) {
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Hierarchy-Forward", 2)]);
+  setAzureLinks(f, 2, [azureLink(f, "System.LinkTypes.Hierarchy-Reverse", 1)]);
+}
+
+/** Serve a narrowed WIQL selection without changing batch endpoint availability. */
+function queryAzureIds(f: SyncFixture, ids: readonly number[]) {
+  f.response("wiql", { workItems: ids.map((id) => ({ id })) });
+}
+
+/** Seed a child whose linked parent exists outside the WIQL selection. */
+function seedSelectedChild(f: SyncFixture) {
+  f.items.set(1, { ...workItem(1), relations: [azureLink(f, "System.LinkTypes.Hierarchy-Reverse", 2)] });
+  queryAzureIds(f, [1]);
+}
+
+/** Find a specific imported endpoint rather than depending on native sort order. */
+function rowForAzure(rows: readonly runtimeSdk.ItemMetadata[], id: number) {
+  return rows.find((item) => item.ado_id === id)!;
+}
+
+/** Start with two separately imported endpoints, ready for a graph edit. */
+async function importedPair(t: test.TestContext) {
+  const { f, rows } = await importedFixture(t, [workItem(1), workItem(2)]);
+  return { f, root: rowForAzure(rows, 1), peer: rowForAzure(rows, 2) };
+}
+
+/** Bound reconciliation to the old and newly fetched revision of the first conflict. */
+function assertConflictRevisions(result: { conflicts: readonly Pick<SyncCommandResult["conflicts"][number], "stored_rev" | "remote_rev">[] }, stored: number, current: number) {
+  assert.equal(result.conflicts[0]!.stored_rev, stored);
+  assert.equal(result.conflicts[0]!.remote_rev, current);
+}
+
+/** Run export through the chosen SDK shape and certify its public refusal receipt. */
+async function observedExportConflict(f: SyncFixture, implementation: typeof runSyncCommand) {
+  const result = await f.observed("export", () => {}, {}, [import.meta.url], implementation);
+  assert.equal(result.code, "ADO_CONFLICT", JSON.stringify(result));
+  assert.equal(result.exit_code, 4);
+  return result;
+}
+
+/** Recover a PATCH without dispatching the already accepted mutation again. */
+async function assertRecoveredPatch(f: SyncFixture, plan: ResolutionPlan) {
+  const recovered = await resolver(f).apply(plan);
+  assert.equal(recovered.ok, true);
+  assert.equal(f.requests.filter((request) => request.method === "PATCH").length, 1);
+  return recovered;
+}
+
+/** Exercise the real save route rather than creating a synthetic Plan item. */
+async function saveResolutionPlan(f: SyncFixture, id: string) {
+  const saved = await f.command("resolve-plan", { item: id, save: true }) as unknown as { ok: boolean; plan_id: string; plan: ResolutionPlan };
+  assert.equal(saved.ok, true);
+  return saved;
+}
+
+/** Stop the legacy decision after preparation and return the persisted intent. */
+async function interruptedLegacyPrepare(f: SyncFixture, id: string, plan: ResolutionPlan): Promise<unknown> {
+  await assert.rejects(resolver(f, () => { throw new Error("Interrupted legacy prepare"); }).apply(plan), { code: "ado_partial_apply" });
+  return JSON.parse(String((await f.pm.get(id)).item.ado_resolution_intent));
+}
+
+/** Review a peer's real local edit against the same Azure revision. */
+async function peerAgreementFixture(t: test.TestContext) {
+  const { f, item } = await importedFixture(t);
+  await f.pm.update(item.id, { title: "Concurrent agreement" });
+  const peer = resolver(f);
+  return { f, item, peer, plan: choices(await peer.plan(item.id)) };
+}
+
+/** Interleave one peer action after the first visible durable resolution receipt. */
+function afterResolutionReceipt(f: SyncFixture, action: () => Promise<void>) {
+  let seen = false;
+  f.afterBatch(async () => {
+    if (seen) return;
+    const receipt = (await row(f.pm)).ado_resolution_receipt;
+    if (seen || receipt === undefined) return;
+    seen = true;
+    await action();
+  });
+  return () => seen;
+}
+
+/** Prove no public PATCH temporarily reopened a terminal remote item. */
+function assertNoReopeningPatch(body: unknown) {
+  assert.ok(!(body as JsonPatchOperation[]).some((operation) => operation.path === "/fields/System.State" && operation.value !== "Closed"),
+    "no transient reopening PATCH is allowed");
+}
+
+/** Map the model outcome onto the same response failure knobs for both writes. */
+function setModelResponse(f: SyncFixture, outcome: string) {
+  if (outcome.startsWith("http-")) f.effect(Number(outcome.slice(5)));
+  else if (outcome === "network-before" || outcome === "network-after" || outcome === "server-after" || outcome === "malformed") f.effect(outcome);
+}
+
+/** Confirm retired intent metadata and its append-only removal event. */
+async function assertObsoleteIntentRetired(f: SyncFixture, id: string) {
+  assert.equal((await f.pm.get(id)).item.ado_sync_intent, undefined);
+  assert.match(readFileSync(runtimeSdk.getHistoryPath(f.pmRoot, id), "utf8"), /Discard obsolete Azure sync intent/u);
+}
+
+/** Store a legacy partial base without inventing a scalar witness. */
+async function seedPartialBase(f: SyncFixture, id: string) {
+  await f.setFields(id, { ado_sync_base: JSON.stringify({ ado_base_partial: 1, relations: [] }) });
+}
+
+/** Apply an explicit remote choice and retain the plan for replay assertions. */
+async function applyRemoteDecision(f: SyncFixture, id: string) {
+  const service = resolver(f), plan = choices(await service.plan(id), "remote");
+  assert.equal((await service.apply(plan)).ok, true);
+  return { service, plan };
+}
+
+/** Run both paths on the same initial state after checking preview made no writes. */
+async function previewThenImport(f: SyncFixture, before: ReturnType<typeof snapshot>, implementation: typeof runSyncCommand) {
+  const preview = await f.observed("import", () => {}, { dryRun: true }, undefined, implementation);
+  assert.deepEqual(snapshot(f.pmRoot), before);
+  const result = await f.observed("import", () => {}, {}, undefined, implementation);
+  return { preview, result };
+}
+
+/** Read the persisted terminal status and chosen scalar field together. */
+async function assertSettledTitle(f: SyncFixture, id: string, title: string) {
+  const settled = (await f.pm.get(id)).item;
+  assert.equal(settled.status, "closed");
+  assert.equal(settled.title, title);
+}
+
+/** Append the historical update shape using native SDK storage, never synthetic event bytes. */
+async function writeLegacySyncIntent(f: SyncFixture, id: string, intent: string,
+  options: Pick<Parameters<typeof runtimeSdk.mutateItemWithHistoryContext>[0], "message" | "skipNoop" | "historyContext">) {
+  await runtimeSdk.mutateItemWithHistoryContext({ pmRoot: f.pmRoot, settings: await readSettings(f.pmRoot), id,
+    author: "fixture-agent", op: "update", bypassAssigneeConflict: true, ...options,
+    mutate: (document) => { document.metadata.ado_sync_intent = intent; return { changedFields: ["ado_sync_intent"] }; } });
+}
+
 /** Assert a refusal preserves every authoritative byte in the inspected tracker. */
 function assertUnchangedConflict(f: Awaited<ReturnType<typeof fixture>>, result: Pick<SyncCommandResult, "code">, before: ReturnType<typeof snapshot>): void {
   assert.equal(result.code, "ADO_CONFLICT", JSON.stringify(result));
@@ -457,8 +639,7 @@ function assertIntentRetirementTail(raw: string, current: string): void {
 
 /** Observe Azure's inverse endpoint, then certify that complete agreement retired its checkpoint. */
 async function acknowledgeInverse(f: Awaited<ReturnType<typeof fixture>>, childId: string): Promise<void> {
-  f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/1` }];
-  f.items.get(2)!.rev++;
+  setAzureLinks(f, 2, [azureLink(f, "System.LinkTypes.Hierarchy-Reverse", 1)], true);
   assert.equal((await f.command("sync")).ok, true);
   assert.equal((await f.pm.get(childId)).item.ado_sync_intent, undefined);
 }
@@ -509,8 +690,7 @@ test("412 export conflict retains pm item and history byte-for-byte and has a re
   const result = await f.command("export");
   assert.equal(result.code, "ADO_CONFLICT", JSON.stringify(result));
   assert.equal(result.exit_code, 4);
-  assert.equal(result.conflicts[0]!.stored_rev, 1);
-  assert.equal(result.conflicts[0]!.remote_rev, 2);
+  assertConflictRevisions(result, 1, 2);
   assert.ok(result.conflicts[0]!.fields.title);
   assert.deepEqual(snapshot(f.pmRoot), before);
   assert.equal(f.items.get(1)!.fields["System.Title"], "Concurrent writer");
@@ -523,14 +703,7 @@ test("412 export conflict retains pm item and history byte-for-byte and has a re
 
 /** Conflict diagnostics use the command's schema and SDK even when the extension has no module link. */
 test("revision conflict receipts preserve custom status aliases and anchored SDK normalization", async (t) => {
-  const isolated = mkdtempSync(join(tmpdir(), "ado-conflict-runtime-"));
-  t.after(() => rmSync(isolated, { recursive: true, force: true }));
-  cpSync(join(repo, "dist"), join(isolated, "dist"), { recursive: true });
-  writeFileSync(join(isolated, "package.json"), JSON.stringify({ type: "module" }));
-  const request = createRequire(join(isolated, "dist/sync.js"));
-  assert.throws(() => request.resolve("@unbrained/pm-cli/sdk"), /Cannot find module/u);
-  const unlinked = request(join(isolated, "dist/sync.js")) as typeof import("../sync.ts");
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand], ["unlinked", unlinked.runSyncCommand]] as const) {
+  for (const [name, implementation] of allSyncImplementations(t)) {
     for (const conflict of ["planning", "patch", "creation-relations"] as const) await t.test(`${name}:${conflict}`, async (sub) => {
       const f = await fixture(sub, conflict === "creation-relations" ? [] : [workItem(1, { "System.State": "Awaiting Review" })]);
       await f.pm.schemaAddStatus("review_stage", { alias: ["Ready To Review", "ready-to-verify"], role: ["active"] });
@@ -556,9 +729,7 @@ test("revision conflict receipts preserve custom status aliases and anchored SDK
         f.items.get(1)!.rev++;
         f.items.get(1)!.fields["System.Title"] = "Concurrent writer";
       } else f.race();
-      const result = await f.observed("export", () => {}, {}, [import.meta.url], implementation);
-      assert.equal(result.code, "ADO_CONFLICT", JSON.stringify(result));
-      assert.equal(result.exit_code, 4);
+      const result = await observedExportConflict(f, implementation);
       assert.equal(result.conflicts.length, 1);
       const receipt = result.conflicts[0]!;
       assert.equal(receipt.stored_rev, 1);
@@ -572,8 +743,7 @@ test("revision conflict receipts preserve custom status aliases and anchored SDK
 });
 
 test("recovered creation reconciliation reports exactly the true 412 field differences", async (t) => {
-  const unlinked = isolatedPackage(t, join(repo, "dist"))("./sync.js") as typeof import("../sync.ts");
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand], ["unlinked", unlinked.runSyncCommand]] as const) {
+  for (const [name, implementation] of allSyncImplementations(t)) {
     await t.test(name, async (sub) => {
       const f = await fixture(sub, []);
       const { item } = await f.pm.create({ title: "Accepted creation", type: "Task" });
@@ -581,9 +751,7 @@ test("recovered creation reconciliation reports exactly the true 412 field diffe
       await outbox(f).create(item.id, "Task", azureFields(values, Object.keys(values), { open: "New" }), values);
       await f.pm.update(item.id, { title: "Local reconciliation" });
       f.race();
-      const result = await f.observed("export", () => {}, {}, [import.meta.url], implementation);
-      assert.equal(result.code, "ADO_CONFLICT", JSON.stringify(result));
-      assert.equal(result.exit_code, 4);
+      const result = await observedExportConflict(f, implementation);
       assert.deepEqual(result.conflicts, [{ pm_id: item.id, ado_id: 1, stored_rev: 1, remote_rev: 2,
         fields: { title: { local: "Local reconciliation", remote: "Concurrent writer" } } }]);
       assert.equal((await f.pm.get(item.id)).item.ado_id, 1);
@@ -611,8 +779,7 @@ test("recovered PATCH permits unrelated export only at its accepted current revi
     if (peer) {
       assert.equal(result.code, "ADO_CONFLICT", JSON.stringify(result));
       assert.equal(result.exit_code, 4);
-      assert.equal(result.conflicts[0]!.stored_rev, 1);
-      assert.equal(result.conflicts[0]!.remote_rev, 3);
+      assertConflictRevisions(result, 1, 3);
       assert.equal(f.items.get(1)!.fields["System.Description"], "Later peer description");
       assert.equal(f.requests.filter((entry) => entry.method === "PATCH").length, patches);
       assert.deepEqual(snapshot(f.pmRoot), before);
@@ -626,11 +793,8 @@ test("recovered PATCH permits unrelated export only at its accepted current revi
 });
 
 test("sync reconciles remote-only and local-only fields; both-changed fields refuse the whole plan", async (t) => {
-  const f = await fixture(t);
-  await f.command("import");
-  const item = await row(f.pm);
-  f.items.get(1)!.fields["System.Title"] = "Remote only";
-  f.items.get(1)!.rev++;
+  const { f, item } = await importedFixture(t);
+  advanceAzureFields(f, 1, { "System.Title": "Remote only" });
   assert.equal((await f.command("sync")).ok, true);
   assert.equal((await row(f.pm)).title, "Remote only");
   await f.pm.update(item.id, { description: "Local only" });
@@ -683,7 +847,7 @@ test("relations round trip through real commands, with diagnostics for unknown l
   const f = await fixture(t, [workItem(1), workItem(2)]);
   f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/1` },
     { rel: "Unknown.Type", url: "https://fixture.invalid/opaque" }];
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }];
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Hierarchy-Forward", 2)]);
   const imported = await f.command("import");
   assert.equal(imported.ok, true, JSON.stringify(imported));
   assert.equal(imported.diagnostics.length, 1);
@@ -825,7 +989,7 @@ test("missing and malformed remote work items fail before importing documents", 
   const f = await fixture(t);
   f.response("wiql", { workItems: [{ id: -1 }] });
   assert.equal((await f.command("import")).exit_code, 3);
-  f.response("wiql", { workItems: [{ id: 1 }] });
+  queryAzureIds(f, [1]);
   for (const remote of [{ ...workItem(), rev: 0 }, { ...workItem(), fields: null }, { ...workItem(), fields: "bad" }]) {
     f.response("workitemsbatch", { value: [remote] });
     assert.equal((await f.command("import")).exit_code, 3);
@@ -870,8 +1034,7 @@ test("new remote identities export their relations in the same invocation and de
 test("remote relation additions import, local removals export, and remote removal refuses additive data loss", async (t) => {
   const f = await fixture(t, [workItem(1), workItem(2)]);
   await f.command("import");
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/2` }];
-  f.items.get(1)!.rev++;
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Related", 2)], true);
   assert.equal((await f.command("sync", { limit: 1 })).ok, true);
   const a = (await f.pm.listAllComplete()).items.find((item) => item.ado_id === 1)!;
   assert.ok(a.dependencies!.length);
@@ -930,8 +1093,8 @@ test("actual CLI import/export/sync apply changes and dry-run preserves authorit
 
 test("relation-only export removals use revision-checked JSON Patch", async (t) => {
   const f = await fixture(t, [workItem(1), workItem(2)]);
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/2` }];
-  f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/1` }];
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Related", 2)]);
+  setAzureLinks(f, 2, [azureLink(f, "System.LinkTypes.Related", 1)]);
   await f.command("import");
   for (const item of (await f.pm.listAllComplete()).items) await f.pm.update(item.id, { clearDeps: true });
   assert.equal((await f.command("export")).ok, true);
@@ -946,8 +1109,7 @@ test("creation relation races retain identities across export retries and report
   f.race();
   const result = await f.command("export");
   assert.equal(result.code, "ADO_CONFLICT", JSON.stringify(result));
-  assert.equal(result.conflicts[0]!.stored_rev, 1);
-  assert.equal(result.conflicts[0]!.remote_rev, 2);
+  assertConflictRevisions(result, 1, 2);
   assert.ok(result.conflicts[0]!.fields.title);
   assert.ok(result.conflicts[0]!.fields.relations);
   await assertRetainedCreates(f, result);
@@ -974,8 +1136,8 @@ test("Azure can omit empty relation collections in successful create responses a
 test("command hierarchy failures have stable conflict receipts", async (t) => {
   const f = await fixture(t, [workItem(1), workItem(2)]);
   await f.command("import");
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/2` }];
-  f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/1` }];
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Hierarchy-Reverse", 2)]);
+  setAzureLinks(f, 2, [azureLink(f, "System.LinkTypes.Hierarchy-Reverse", 1)]);
   const result = await f.command("import");
   assert.equal(result.code, "ADO_CONFLICT");
   assert.equal(result.exit_code, 4);
@@ -1032,7 +1194,7 @@ test("terminal states import and failed new relation imports do not persist a fa
   assert.equal(closedAgain.ok, true, JSON.stringify(closedAgain));
   assert.equal((await row(f.pm)).status, "closed");
   f.items.set(2, workItem(2));
-  f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/2` }];
+  setAzureLinks(f, 2, [azureLink(f, "System.LinkTypes.Hierarchy-Reverse", 2)]);
   assert.equal((await f.command("import")).code, "ADO_CONFLICT");
   const failed = (await f.pm.listAllComplete()).items.find((item) => item.ado_id === 2)!;
   assert.equal(failed.ado_sync_base, undefined);
@@ -1101,8 +1263,6 @@ test("planning three linked pairs reads the real SDK tracker once", async (t) =>
 });
 
 // Resolution regressions share the real SDK tracker and revision-checking HTTP fixture.
-import { AdoClient, CommandError, EXIT_CODE, AdoResolutionService, ResolutionRefusal, RevisionConflict, resolutionDigest, resolutionFields, STATE_MAP, type ResolutionPlan, type ResolutionObserver } from "../index.ts";
-import { transport } from "../sync.ts";
 import { loadResolutionSdk, validateResolutionPlan } from "../resolution.ts";
 
 /** Bind decisions to the existing non-git tracker and REST transport. */
@@ -1119,6 +1279,11 @@ function choices(plan: ResolutionPlan, take: "local" | "remote" = "local"): Reso
 /** Apply reviewed decisions twice and retain the exact native snapshot on replay. */
 async function assertAppliedReplay(f: Awaited<ReturnType<typeof fixture>>, service: AdoResolutionService, plan: ResolutionPlan): Promise<void> {
   assert.equal((await service.apply(plan)).ok, true);
+  await assertReplayUnchanged(f, service, plan);
+}
+
+/** Replay a settled decision and compare authoritative tracker bytes. */
+async function assertReplayUnchanged(f: SyncFixture, service: AdoResolutionService, plan: ResolutionPlan) {
   const before = snapshot(f.pmRoot);
   assert.equal((await service.apply(plan)).replayed, true);
   assert.deepEqual(snapshot(f.pmRoot), before);
@@ -1257,8 +1422,7 @@ test("resolution handlers expose typed refusal remedies and core Plan artifacts 
   const item = await row(f.pm);
   const preview = await f.command("resolve-plan", { item: item.id }) as unknown as { ok: boolean; plan: ResolutionPlan };
   assert.equal(preview.ok, true);
-  const saved = await f.command("resolve-plan", { item: item.id, save: true }) as unknown as { ok: boolean; plan_id: string; plan: ResolutionPlan };
-  assert.equal(saved.ok, true);
+  const saved = await saveResolutionPlan(f, item.id);
   assert.ok(saved.plan_id);
   assert.equal((await f.command("resolve-apply", { plan: saved.plan_id })).ok, true);
   const portable = join(f.pmRoot, "artifact.json");
@@ -1393,9 +1557,7 @@ test("resolution recovery settles after lease expiry following PATCH without a s
   assert.equal((await row(f.pm)).ado_resolution_receipt, undefined);
   assert.ok((await row(f.pm)).ado_resolution_intent);
   assert.equal(f.items.get(1)!.rev, plan.remote.revision + 1);
-  const recovered = await resolver(f).apply(plan);
-  assert.equal(recovered.ok, true);
-  assert.equal(f.requests.filter((request) => request.method === "PATCH").length, 1);
+  const recovered = await assertRecoveredPatch(f, plan);
   assert.equal((await row(f.pm)).ado_resolution_intent, undefined);
   assert.equal((await row(f.pm)).ado_resolution_receipt, recovered.decision);
   const settled = snapshot(f.pmRoot);
@@ -1423,9 +1585,7 @@ test("resolution recovery settles after a real tracker write failure following P
   finally { chmodSync(parent, mode); }
   assert.equal(prepared, true, "tracker intent predates the failed settlement write");
   assert.equal((await row(f.pm)).ado_resolution_receipt, undefined);
-  const recovered = await resolver(f).apply(plan);
-  assert.equal(recovered.ok, true);
-  assert.equal(f.requests.filter((request) => request.method === "PATCH").length, 1);
+  const recovered = await assertRecoveredPatch(f, plan);
   assert.equal((await row(f.pm)).ado_rev, plan.remote.revision + 1);
   const history = readFileSync(join(f.pmRoot, "history", `${item.id}.jsonl`), "utf8");
   assert.match(history, /ado_resolution_prepare/u);
@@ -1438,8 +1598,7 @@ test("resolution saved Plan body and history contain no organization, project or
   const item = await row(f.pm);
   const token = `${"a".repeat(75)}AZDO${"b".repeat(5)}`;
   f.env.ADO_TOKEN = token;
-  const saved = await f.command("resolve-plan", { item: item.id, save: true }) as unknown as { ok: boolean; plan_id: string; plan: ResolutionPlan };
-  assert.equal(saved.ok, true);
+  const saved = await saveResolutionPlan(f, item.id);
   assert.equal(saved.plan.schema, "pm-ado/resolution/2");
   assert.deepEqual(Object.keys(saved.plan.scope), ["ref"]);
   const body = String((await f.pm.get(saved.plan_id, { depth: "full" })).item.body);
@@ -1535,24 +1694,15 @@ test("resolution recovery serializes two writers using the same prepared decisio
 });
 
 test("resolution recovery reports a retryable agreement race after a peer replays the same decision", async (t) => {
-  const f = await fixture(t);
-  await f.command("import");
-  const item = await row(f.pm);
-  await f.pm.update(item.id, { title: "Concurrent agreement" });
-  const peer = resolver(f);
-  const plan = choices(await peer.plan(item.id));
-  let peerAgreed = false;
-  f.afterBatch(async () => {
-    // Settlement has released its lease. The first writer currently owns a
-    // read-back fence, and the replay can advance agreement before it publishes.
-    if (!peerAgreed && (await row(f.pm)).ado_resolution_receipt) {
-      peerAgreed = true;
+  const { f, item, peer, plan } = await peerAgreementFixture(t);
+  // Settlement has released its lease. The first writer currently owns a
+  // read-back fence, and the replay can advance agreement before it publishes.
+  const peerAgreed = afterResolutionReceipt(f, async () => {
       const replay = await peer.apply(plan);
       assert.equal(replay.replayed, true);
-    }
   });
   await assert.rejects(resolver(f).apply(plan), { code: "ado_partial_apply", exitCode: 4 });
-  assert.ok(peerAgreed);
+  assert.ok(peerAgreed());
   const agreed = snapshot(f.pmRoot);
   assert.equal((await peer.apply(plan)).replayed, true);
   assert.deepEqual(snapshot(f.pmRoot), agreed);
@@ -1560,37 +1710,23 @@ test("resolution recovery reports a retryable agreement race after a peer replay
 });
 
 test("resolution recovery keeps a peer agreement followed by a local edit classified as stale_local", async (t) => {
-  const f = await fixture(t);
-  await f.command("import");
-  const item = await row(f.pm);
-  await f.pm.update(item.id, { title: "Concurrent agreement" });
-  const peer = resolver(f);
-  const plan = choices(await peer.plan(item.id));
-  let peerEdited = false;
-  f.afterBatch(async () => {
-    // The peer replays the matching agreement and then changes an unrelated field
-    // before the first writer's read-back fence is checked.
-    if (!peerEdited && (await row(f.pm)).ado_resolution_receipt) {
-      peerEdited = true;
+  const { f, item, peer, plan } = await peerAgreementFixture(t);
+  // The peer replays the matching agreement and then changes an unrelated field
+  // before the first writer's read-back fence is checked.
+  const peerEdited = afterResolutionReceipt(f, async () => {
       assert.equal((await peer.apply(plan)).replayed, true);
       await f.pm.update(item.id, { title: "Local edit after the agreement" });
-    }
   });
   await assert.rejects(resolver(f).apply(plan), (error: unknown) => {
     assert.notEqual((error as { code?: string }).code, "ado_partial_apply", "a mixed conflict must not be reported as retryable");
     return true;
   });
-  assert.ok(peerEdited);
+  assert.ok(peerEdited());
   assert.equal((await row(f.pm)).title, "Local edit after the agreement");
 });
 
 test("resolution recovery keeps an edit during the agreement write classified as stale_local", async (t) => {
-  const f = await fixture(t);
-  await f.command("import");
-  const item = await row(f.pm);
-  await f.pm.update(item.id, { title: "Concurrent agreement" });
-  const peer = resolver(f);
-  const plan = choices(await peer.plan(item.id));
+  const { f, item, peer, plan } = await peerAgreementFixture(t);
   const update = NativeWriteFence.prototype.update;
   let peerEdited = false;
   t.mock.method(NativeWriteFence.prototype, "update", async function (this: NativeWriteFence, ...args: Parameters<typeof update>) {
@@ -1626,11 +1762,8 @@ test("resolution recovery handles a peer settling between prepare and settlement
 });
 
 test("resolution recovery settles local-only decisions and rejects altered PATCH outcomes", async (t) => {
-  const f = await fixture(t);
-  await f.command("import");
-  const item = await row(f.pm);
-  f.items.get(1)!.fields["System.Title"] = "Remote selected";
-  f.items.get(1)!.rev++;
+  const { f, item } = await importedFixture(t);
+  advanceAzureFields(f, 1, { "System.Title": "Remote selected" });
   const plan = choices(await resolver(f).plan(item.id), "remote");
   const located = await runtimeSdk.locateItem(f.pmRoot, item.id);
   assert.ok(located);
@@ -1719,12 +1852,11 @@ test("SDK sync match refuses a local edit after Azure PATCH without overwriting 
 });
 
 test("SDK sync match refuses a stale import before relation and base persistence without git", async (t) => {
-  const f = await fixture(t, [workItem(1), workItem(2)]);
-  assert.equal((await f.command("import")).ok, true);
-  const item = (await f.pm.listAllComplete()).items.find((item) => item.ado_id === 1)!;
+  const { f, rows } = await importedFixture(t, [workItem(1), workItem(2)]);
+  const item = rowForAzure(rows, 1);
   f.items.get(1)!.fields["System.Title"] = "Remote changed";
   f.items.get(1)!.rev++;
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/2` }];
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Hierarchy-Reverse", 2)]);
   let changed: Record<string, string> = {};
   f.afterBatch(async () => {
     await f.pm.update(item.id, { title: "Concurrent import edit" });
@@ -1772,7 +1904,7 @@ test("SDK sync failures preserve valid items for invalid state mappings and unus
 
 test("blocking review: a local status edit between scalar import and close is never overwritten", async (t) => {
   const { f, item } = await importedFixture(t);
-  f.items.get(1)!.fields["System.State"] = "Closed"; f.items.get(1)!.rev++;
+  advanceAzureFields(f, 1, { "System.State": "Closed" });
   let edited = false;
   const result = await f.observed("import", async (event) => {
     if (!edited && event.boundary === "local" && event.phase === "after" && event.operation === "update") {
@@ -1863,9 +1995,8 @@ async function matrixFixture(t: test.TestContext, scenario: string) {
     if (scenario === "sync-concurrent-link" || scenario === "sync-patch-recover") {
       const linked = (await f.pm.listAllComplete()).items.find((item) => item.ado_id === 1)!;
       await f.pm.update(linked.id, { title: "Matrix concurrent scalar" });
-      f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/2` }];
-      f.items.get(1)!.rev++;
-      f.response("wiql", { workItems: [{ id: 1 }] });
+      setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Related", 2)], true);
+      queryAzureIds(f, [1]);
       mode = "sync";
       if (scenario === "sync-patch-recover") {
         let hit = false;
@@ -1877,7 +2008,7 @@ async function matrixFixture(t: test.TestContext, scenario: string) {
     } else if (scenario === "export-close") {
       await f.pm.update((await row(f.pm)).id, { status: "closed", closeReason: "Planned terminal export" }); mode = "export";
     } else if (scenario === "import-close") {
-      f.items.get(1)!.fields["System.State"] = "Closed"; f.items.get(1)!.rev++; mode = "import";
+      advanceAzureFields(f, 1, { "System.State": "Closed" }); mode = "import";
     } else {
       const items = (await f.pm.listAllComplete()).items;
       const child = items.find((item) => item.ado_id === 1)!;
@@ -1950,7 +2081,7 @@ for (const scenario of ["import-close", "export-close", "export-create", "export
             assert.deepEqual(remoteValues(f.items.get(id)!, IMPORT_STATE_MAP), expectedValues, "restart never reverses Azure's intended values");
             if (scenario === "import-close" || scenario === "export-close") {
               for (const request of f.requests.filter((entry) => entry.method === "PATCH")) {
-                assert.ok(!(request.body as JsonPatchOperation[]).some((operation) => operation.path === "/fields/System.State" && operation.value !== "Closed"), "no transient reopening PATCH is allowed");
+                assertNoReopeningPatch(request.body);
               }
             }
             const kept = (await f.pm.listAllComplete()).items.find((item) => item.ado_id === id)!;
@@ -2026,7 +2157,7 @@ test("outbox marker collisions and dishonest or missing lookup rows refuse befor
         await assert.rejects(service.owners([...f.items.values()], (await f.pm.listAllComplete()).items), /ownership is ambiguous/u);
       }
       else {
-        f.response("wiql", { workItems: [{ id: 1 }] });
+        queryAzureIds(f, [1]);
         if (kind === "missing-row") f.response("workitemsbatch", { value: [] });
         else f.items.get(1)!.fields["System.Tags"] = "wrong marker";
       }
@@ -2146,15 +2277,14 @@ test("new imports guard every write after creation and keep concurrent annotatio
 });
 
 test("round-9 birth witnesses preserve every post-create edit before relation import", async (t) => {
-  for (const [implementation, execute] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) {
+  for (const [implementation, execute] of syncImplementations) {
     for (const mode of ["import", "sync"] as const) for (const edit of ["parent", "parent-aba", "related", "scalar", "context", "mixed", "audit"] as const) {
       await t.test(`${implementation}:${mode}:${edit}`, async (sub) => {
         const f = await fixture(sub, [workItem(2), workItem(3)]);
         assert.equal((await f.command("import")).ok, true);
         const parents = (await f.pm.listAllComplete()).items;
         const a = parents.find((item) => item.ado_id === 2)!, b = parents.find((item) => item.ado_id === 3)!;
-        f.items.set(1, { ...workItem(1), relations: [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/2` }] });
-        f.response("wiql", { workItems: [{ id: 1 }] });
+        seedSelectedChild(f);
         sub.mock.timers.enable({ apis: ["Date"], now: new Date("2030-01-01T00:00:00.000Z") });
         let created: string | undefined, peer: Record<string, string> | undefined;
         try {
@@ -2189,8 +2319,7 @@ test("round-9 uncontended births import relations and replay through JSON and TO
     const f = await fixture(sub, [workItem(2)]);
     assert.equal((await f.command("import")).ok, true);
     const parent = await row(f.pm);
-    f.items.set(1, { ...workItem(1), relations: [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/2` }] });
-    f.response("wiql", { workItems: [{ id: 1 }] });
+    seedSelectedChild(f);
     const options = { GIT_CEILING_DIRECTORIES: tmpdir(), PATH: f.pmRoot };
     const imported = await f.host(["ado", mode, "--limit", "1", "--json"], options);
     assert.equal(imported.code, 0, imported.stdout + imported.stderr);
@@ -2256,7 +2385,7 @@ test("pending create recovery refuses competing mapped edits and handles intents
   let edited = false;
   f.afterCreate(async () => { if (!edited) { edited = true; await f.pm.update(item.id, { title: "Local competing title" }); } });
   assert.equal((await f.command("export")).code, "ADO_CONFLICT");
-  f.items.get(1)!.fields["System.Title"] = "Remote competing title"; f.items.get(1)!.rev++;
+  advanceAzureFields(f, 1, { "System.Title": "Remote competing title" });
   assert.equal((await f.command("export")).code, "ADO_CONFLICT");
   assert.equal((await row(f.pm)).title, "Local competing title");
   assert.equal(f.items.get(1)!.fields["System.Title"], "Remote competing title");
@@ -2334,7 +2463,7 @@ test("a dispatched PATCH whose work item Azure now omits refuses as a typed conf
 test("two real export processes share one creation intent and never issue another create POST", async (t) => {
   const f = await fixture(t, []);
   const { item } = await f.pm.create({ title: "Concurrent exporters", type: "Task" });
-  f.afterCreate(() => new Promise<void>((done) => setTimeout(done, 300)));
+  f.afterCreate(() => new Promise<void>((done) => { setTimeout(done, 300); }));
   const results = await Promise.all([f.host(["ado", "export", "--json"]), f.host(["ado", "export", "--json"])]);
   for (const result of results) assert.ok(result.code === 0 || result.code === 4, result.stdout + result.stderr);
   assert.equal(f.items.size, 1);
@@ -2384,7 +2513,7 @@ test("round-2 fixed case: SIGKILL between scalar import and close never reopens 
   assert.equal(JSON.parse(String((await row(f.pm)).ado_sync_base)).status, "closed");
   assert.equal((await f.command("sync")).ok, true);
   for (const request of f.requests.filter((entry) => entry.method === "PATCH")) {
-    assert.ok(!(request.body as JsonPatchOperation[]).some((operation) => operation.path === "/fields/System.State" && operation.value !== "Closed"), "no transient reopening PATCH is allowed");
+    assertNoReopeningPatch(request.body);
   }
 });
 
@@ -2450,8 +2579,7 @@ test("round-2 model: random create outcomes and corrected plans preserve identit
       if (attempt === prefix - 1) assert.ok(previousKey.includes(":create:"));
       rejected++;
     }
-    if (outcome.startsWith("http-")) f.effect(Number(outcome.slice(5)));
-    else if (outcome === "network-before" || outcome === "network-after" || outcome === "server-after" || outcome === "malformed") f.effect(outcome);
+    setModelResponse(f, outcome);
     let interrupted = false;
     const service = outbox(f, (event) => {
       if (!interrupted && (outcome === `crash-${event.operation}` && event.boundary === "intent" && event.phase === "after" ||
@@ -2515,8 +2643,7 @@ test("round-2 model: random conditional PATCH outcomes recover exactly one link 
       rejected++;
     }
     const outcome = outcomes[sequence < outcomes.length ? sequence : random() % outcomes.length]!;
-    if (outcome.startsWith("http-")) f.effect(Number(outcome.slice(5)));
-    else if (outcome === "network-before" || outcome === "network-after" || outcome === "server-after" || outcome === "malformed") f.effect(outcome);
+    setModelResponse(f, outcome);
     let interrupted = false;
     const service = outbox(f, (event) => {
       if (!interrupted && outcome === `crash-${event.operation}` && event.boundary === "intent" && event.phase === "after") {
@@ -2740,9 +2867,7 @@ test("older remote revision snapshots refuse import, export and sync before any 
 
 /** Independent projections for the two-sided, interruptible three-way reference model. */
 test("round-3 model: 512 two-sided sequences preserve edits and witness every base advance", async (t) => {
-  const f = await fixture(t, [1, 2, 3].map((id) => workItem(id, { "System.AssignedTo": "" })));
-  assert.equal((await f.command("import")).ok, true);
-  const rows = (await f.pm.listAllComplete()).items;
+  const { f, rows } = await importedFixture(t, [1, 2, 3].map((id) => workItem(id, { "System.AssignedTo": "" })));
   const root = rows[0]!, remoteId = Number(root.ado_id);
   const peers = rows.filter((item) => item.id !== root.id);
   const byId = new Map(rows.map((item) => [item.id, Number(item.ado_id)]));
@@ -2969,16 +3094,10 @@ test("round-8 fixed: a peer edit to a captured but unselected item refuses befor
 });
 
 test("round-3 fixed: interrupted scalar PATCH never promotes an unimported remote relation", async (t) => {
-  const { f, rows } = await importedFixture(t, [workItem(1), workItem(2)]);
-  const root = rows.find((item) => item.ado_id === 1)!, peer = rows.find((item) => item.ado_id === 2)!;
+  const { f, root, peer } = await importedPair(t);
   await f.pm.update(root.id, { title: "Local scalar edit" });
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/2` }];
-  f.items.get(1)!.rev++;
-  let hit = false;
-  await f.observed("sync", (event) => {
-    if (event.boundary === "remote" && event.phase === "after" && event.operation.startsWith("PATCH")) { hit = true; throw new Error("Lost response after scalar acceptance"); }
-  }, { limit: 1 });
-  assert.equal(hit, true);
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Related", 2)], true);
+  await interruptAcceptedSyncPatch(f, "Lost response after scalar acceptance", { limit: 1 });
   assert.deepEqual(JSON.parse(String((await f.pm.get(root.id)).item.ado_sync_base)).relations, []);
   const result = await f.command("sync", { limit: 1 });
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -2989,10 +3108,9 @@ test("round-3 fixed: interrupted scalar PATCH never promotes an unimported remot
 
 test("round-3 read-back fences refuse missing and older Azure state without advancing agreement", async (t) => {
   for (const outcome of ["missing", "older"] as const) await t.test(outcome, async (sub) => {
-    const f = await fixture(sub);
-    assert.equal((await f.command("import")).ok, true);
-    const item = await row(f.pm), originalBase = item.ado_sync_base;
-    f.items.get(1)!.fields["System.Title"] = "New remote title"; f.items.get(1)!.rev++;
+    const { f, item } = await importedFixture(sub);
+    const originalBase = item.ado_sync_base;
+    advanceAzureFields(f, 1, { "System.Title": "New remote title" });
     let batches = 0;
     f.afterBatch(async () => {
       if (++batches === 1) f.response("workitemsbatch", { value: outcome === "missing" ? [] : [workItem(1)] });
@@ -3023,7 +3141,7 @@ test("round-3 SDK validation refusal preserves synced data and its agreed base",
   assert.equal((await f.command("import")).ok, true);
   const before = (await row(f.pm));
   const history = readFileSync(join(f.pmRoot, "history", `${before.id}.jsonl`), "utf8");
-  f.items.get(1)!.fields["System.Title"] = ""; f.items.get(1)!.rev++;
+  advanceAzureFields(f, 1, { "System.Title": "" });
   const result = await f.command("import");
   assert.equal(result.code, "ADO_REMOTE", JSON.stringify(result));
   const after = await row(f.pm);
@@ -3034,11 +3152,9 @@ test("round-3 SDK validation refusal preserves synced data and its agreed base",
 });
 
 test("round-3 scalar resolution acknowledges only agreed keys and leaves remote links for sync", async (t) => {
-  const { f, rows } = await importedFixture(t, [workItem(1), workItem(2)]);
-  const root = rows.find((item) => item.ado_id === 1)!, peer = rows.find((item) => item.ado_id === 2)!;
+  const { f, root, peer } = await importedPair(t);
   await f.pm.update(root.id, { title: "Resolved local scalar" });
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/2` }];
-  f.items.get(1)!.rev++;
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Related", 2)], true);
   const service = resolver(f), plan = choices(await service.plan(root.id));
   await assert.rejects(service.apply(plan), { code: "ado_partial_apply" });
   const partial = (await f.pm.get(root.id)).item, base = JSON.parse(String(partial.ado_sync_base));
@@ -3053,10 +3169,9 @@ test("round-3 scalar resolution acknowledges only agreed keys and leaves remote 
 });
 
 test("round-3 local scalar reversion during partial import remains a conflict after restart", async (t) => {
-  const f = await fixture(t);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm), original = item.title;
-  f.items.get(1)!.fields["System.Title"] = "New remote scalar"; f.items.get(1)!.rev++;
+  const { f, item } = await importedFixture(t);
+  const original = item.title;
+  advanceAzureFields(f, 1, { "System.Title": "New remote scalar" });
   let hit = false;
   const interrupted = await f.observed("import", async (event) => {
     if (!hit && event.boundary === "local" && event.phase === "after" && event.operation === "update") {
@@ -3097,7 +3212,7 @@ test("guarded SDK commands name a removed module link while bound read-only refr
 
 test("forward-only recovery discards malformed or obsolete intents and replans without manual repair", async (t) => {
   const { f, item } = await importedFixture(t);
-  f.items.get(1)!.fields["System.Title"] = "Awaiting local apply"; f.items.get(1)!.rev++;
+  advanceAzureFields(f, 1, { "System.Title": "Awaiting local apply" });
   let hit = false;
   await f.observed("import", (event) => {
     if (event.boundary === "local" && event.phase === "after" && event.operation === "local-prepared") { hit = true; throw new Error("Stop after durable plan"); }
@@ -3117,17 +3232,15 @@ test("forward-only recovery discards malformed or obsolete intents and replans w
     const result = await f.command("sync");
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal((await f.pm.get(item.id)).item.title, "Awaiting local apply");
-    assert.equal((await f.pm.get(item.id)).item.ado_sync_intent, undefined);
-    assert.match(readFileSync(runtimeSdk.getHistoryPath(f.pmRoot, item.id), "utf8"), /Discard obsolete Azure sync intent/u);
+    await assertObsoleteIntentRetired(f, item.id);
   }
 });
 
 test("native close recovery finishes assignment before any export can reverse it", async (t) => {
   for (const mode of ["sync", "import", "export"] as const) await t.test(mode, async (sub) => {
-    const f = await fixture(sub);
-    assert.equal((await f.command("import")).ok, true);
-    const item = await row(f.pm), intended = f.items.get(1)!.fields["System.AssignedTo"];
-    f.items.get(1)!.fields["System.State"] = "Closed"; f.items.get(1)!.rev++;
+    const { f, item } = await importedFixture(sub);
+    const intended = f.items.get(1)!.fields["System.AssignedTo"];
+    advanceAzureFields(f, 1, { "System.State": "Closed" });
     let hit = false;
     await f.observed("import", (event) => {
       if (event.boundary === "local" && event.phase === "after" && event.operation === "close") { hit = true; throw new Error("Native close durable, assignment not finished"); }
@@ -3149,7 +3262,7 @@ test("native close recovery finishes assignment before any export can reverse it
 
 test("forward-only reviewer intent fixture accepts legacy compensation history and preserves the peer on every command", async (t) => {
   const { f, item } = await importedFixture(t);
-  f.items.get(1)!.fields["System.State"] = "Closed"; f.items.get(1)!.rev++;
+  advanceAzureFields(f, 1, { "System.State": "Closed" });
   let hit = false;
   const stopped = await f.observed("import", async (event) => {
     if (!hit && event.boundary === "local" && event.phase === "before" && event.operation === "close-prepared") {
@@ -3165,18 +3278,14 @@ test("forward-only reviewer intent fixture accepts legacy compensation history a
     plan: resolutionDigest([checkpoint.scope, item.id, item.updated_at]), remote: checkpoint.remote,
     wanted: remoteValues(f.items.get(1)!, IMPORT_STATE_MAP), seen: remoteValues(f.items.get(1)!, IMPORT_STATE_MAP) };
   const priorIntent = JSON.stringify(legacy);
-  await runtimeSdk.mutateItemWithHistoryContext({ pmRoot: f.pmRoot, settings: await readSettings(f.pmRoot), id: item.id,
-    author: "fixture-agent", op: "update", bypassAssigneeConflict: true, message: `bulk-item-transaction ado-local-${legacy.plan} apply`,
-    mutate: (document) => { document.metadata.ado_sync_intent = priorIntent; return { changedFields: ["ado_sync_intent"] }; } });
+  await writeLegacySyncIntent(f, item.id, priorIntent, { message: `bulk-item-transaction ado-local-${legacy.plan} apply` });
   // Actual older schema: close preparation changed the intent before its own compensation restored it.
-  await runtimeSdk.mutateItemWithHistoryContext({ pmRoot: f.pmRoot, settings: await readSettings(f.pmRoot), id: item.id,
-    author: "fixture-agent", op: "update", bypassAssigneeConflict: true,
-    message: `bulk-item-transaction ado-sync-${(JSON.parse(String(priorIntent)) as { plan: string }).plan}-close-prepared apply`,
-    mutate: (document) => { document.metadata.ado_sync_intent = JSON.stringify({ ...JSON.parse(String(priorIntent)), close: { status: "closed", assignee: "fixture@example.invalid", transaction: `close-${"a".repeat(64)}` } }); return { changedFields: ["ado_sync_intent"] }; } });
-  await runtimeSdk.mutateItemWithHistoryContext({ pmRoot: f.pmRoot, settings: await readSettings(f.pmRoot), id: item.id,
-    author: "fixture-agent", op: "update", skipNoop: false, bypassAssigneeConflict: true,
-    message: "Verify native Azure mutation", historyContext: { ado_native_conflict: true, ado_native_write: "a".repeat(64) },
-    mutate: (document) => { document.metadata.ado_sync_intent = priorIntent; return { changedFields: ["ado_sync_intent"] }; } });
+  await writeLegacySyncIntent(f, item.id, JSON.stringify({
+    ...legacy, close: { status: "closed", assignee: "fixture@example.invalid", transaction: `close-${"a".repeat(64)}` },
+  }), { message: `bulk-item-transaction ado-sync-${legacy.plan}-close-prepared apply` });
+  await writeLegacySyncIntent(f, item.id, priorIntent, {
+    skipNoop: false, message: "Verify native Azure mutation", historyContext: { ado_native_conflict: true, ado_native_write: "a".repeat(64) },
+  });
   for (const mode of ["import", "export", "sync"] as const) {
     const result = await f.observed(mode, () => {});
     assert.ok(result.ok || result.code === "ADO_CONFLICT", JSON.stringify(result));
@@ -3184,14 +3293,13 @@ test("forward-only reviewer intent fixture accepts legacy compensation history a
     assert.equal((await f.pm.get(item.id)).item.title, "Peer during close preparation");
   }
   assert.equal((await f.command("sync")).ok, true);
-  assert.equal((await f.pm.get(item.id)).item.ado_sync_intent, undefined);
-  assert.match(readFileSync(runtimeSdk.getHistoryPath(f.pmRoot, item.id), "utf8"), /Discard obsolete Azure sync intent/u);
+  await assertObsoleteIntentRetired(f, item.id);
 });
 
 test("forward-only JSON and TOON conflicts expose item/base/current evidence without git", async (t) => {
   const { f, item } = await importedFixture(t);
   await f.pm.update(item.id, { title: "Peer title" });
-  f.items.get(1)!.fields["System.Title"] = "Remote title"; f.items.get(1)!.rev++;
+  advanceAzureFields(f, 1, { "System.Title": "Remote title" });
   const before = snapshot(f.pmRoot), isolated = { GIT_CEILING_DIRECTORIES: tmpdir(), PATH: f.pmRoot };
   const json = await f.host(["ado", "sync", "--json"], isolated);
   assert.equal(json.code, 4, json.stdout + json.stderr);
@@ -3209,8 +3317,7 @@ test("forward-only post-birth retries preserve mapped peer edits after the origi
   const f = await fixture(t, [workItem(2), workItem(3)]);
   assert.equal((await f.command("import")).ok, true);
   const rows = (await f.pm.listAllComplete()).items, b = rows.find((item) => item.ado_id === 3)!;
-  f.items.set(1, { ...workItem(1), relations: [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/2` }] });
-  f.response("wiql", { workItems: [{ id: 1 }] });
+  seedSelectedChild(f);
   let created = "";
   const stopped = await f.observed("import", async (event) => {
     if (event.boundary === "local" && event.phase === "after" && event.operation === "create") {
@@ -3264,13 +3371,11 @@ test("forward-only native dispatch crash points replan with no compensation or i
 for (const mode of ["import", "export", "sync"] as const) test(`forward-only boundary matrix ${mode}: every crash and second-process peer edit resumes without rollback or repair`, async (t) => {
   /** Prepare one linked item and two real mapped hierarchy endpoints. */
   const setup = async (sub: test.TestContext, mode: "import" | "export" | "sync") => {
-    const f = await fixture(sub, [workItem(1), workItem(2), workItem(3)]);
-    assert.equal((await f.command("import")).ok, true);
-    const rows = (await f.pm.listAllComplete()).items;
+    const { f, rows } = await importedFixture(sub, [workItem(1), workItem(2), workItem(3)]);
     const item = mode === "export" ? rows[0]! : rows.find((row) => row.ado_id === 1)!;
     const parent = rows.find((row) => row.id !== item.id)!;
     if (mode === "export") await f.pm.update(item.id, { title: "Planned title" });
-    else { f.items.get(1)!.fields["System.Title"] = "Planned title"; f.items.get(1)!.fields["System.State"] = "Closed"; f.items.get(1)!.rev++; }
+    else { f.items.get(1)!.fields["System.Title"] = "Planned title"; advanceAzureFields(f, 1, { "System.State": "Closed" }); }
     f.response("wiql", { workItems: [{ id: Number(item.ado_id) }] });
     return { f, item, parent };
   };
@@ -3318,10 +3423,9 @@ for (const mode of ["import", "export", "sync"] as const) test(`forward-only bou
 });
 
 test("inverse local relation writes retain an intent until that item's own read-back agrees", async (t) => {
-  const { f, rows } = await importedFixture(t, [workItem(1), workItem(2)]);
-  const root = rows.find((item) => item.ado_id === 1)!, child = rows.find((item) => item.ado_id === 2)!;
+  const { f, root, peer: child } = await importedPair(t);
   await f.setFields(child.id, {}, ["ado_rev"]);
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }]; f.items.get(1)!.rev++;
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Hierarchy-Forward", 2)], true);
   const imported = await f.command("import", { limit: 1 });
   assert.equal(imported.ok, true, JSON.stringify(imported));
   const pending = (await f.pm.get(child.id)).item;
@@ -3335,12 +3439,10 @@ test("inverse local relation writes retain an intent until that item's own read-
 
 test("remote reversions after a partial local import propagate or conflict without an Azure reversal", async (t) => {
   for (const key of ["title", "relations"] as const) await t.test(key, async (sub) => {
-    const f = await fixture(sub, [workItem(1), workItem(2)]);
-    assert.equal((await f.command("import")).ok, true);
-    const item = (await f.pm.listAllComplete()).items.find((row) => row.ado_id === 1)!;
+    const { f, rows } = await importedFixture(sub, [workItem(1), workItem(2)]);
+    const item = rowForAzure(rows, 1);
     if (key === "title") f.items.get(1)!.fields["System.Title"] = "Remote transient title";
-    else f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/2` }];
-    f.items.get(1)!.rev++;
+    else setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Related", 2)], true);
     let hit = false;
     const partial = await f.observed("import", (event) => {
       if (!hit && event.boundary === "local" && event.phase === "after" && event.operation === "update") {
@@ -3363,10 +3465,9 @@ test("remote reversions after a partial local import propagate or conflict witho
 });
 
 test("durable local intent refuses an older Azure replay after interruption", async (t) => {
-  const f = await fixture(t);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm), older = structuredClone(f.items.get(1)!);
-  f.items.get(1)!.fields["System.Title"] = "Newer observed state"; f.items.get(1)!.rev++;
+  const { f, item } = await importedFixture(t);
+  const older = structuredClone(f.items.get(1)!);
+  advanceAzureFields(f, 1, { "System.Title": "Newer observed state" });
   await f.observed("import", (event) => {
     if (event.boundary === "local" && event.phase === "after" && event.operation === "update") throw new Error("After local import before agreement");
   });
@@ -3394,9 +3495,7 @@ test("resolution refuses stale per-key agreement without an acknowledged item re
 
 
 test("unassigned terminal imports resume an interrupted close without inventing an assignment", async (t) => {
-  const f = await fixture(t, [workItem(1, { "System.AssignedTo": "" })]);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm);
+  const { f, item } = await importedFixture(t, [workItem(1, { "System.AssignedTo": "" })]);
   f.items.get(1)!.fields["System.State"] = "Closed";
   f.items.get(1)!.rev++;
   let interrupted = false;
@@ -3423,7 +3522,7 @@ test("creation recovery removes a server-default relation absent from the explic
   assert.equal((await f.command("import")).ok, true);
   const created = await f.pm.create({ title: "Explicit export without links", type: "Task" });
   f.afterCreate(async () => {
-    f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/1` }];
+    setAzureLinks(f, 2, [azureLink(f, "System.LinkTypes.Related", 1)]);
   });
   const result = await f.command("export");
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -3436,10 +3535,8 @@ test("creation recovery removes a server-default relation absent from the explic
 });
 
 test("pending inverse endpoint refuses unagreed local relation ownership until Azure read-back matches", async (t) => {
-  const { f, rows } = await importedFixture(t, [workItem(1), workItem(2)]);
-  const root = rows.find((item) => item.ado_id === 1)!, child = rows.find((item) => item.ado_id === 2)!;
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }];
-  f.items.get(1)!.rev++;
+  const { f, root, peer: child } = await importedPair(t);
+  setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Hierarchy-Forward", 2)], true);
   assert.equal((await f.command("import", { limit: 1 })).ok, true);
   assert.equal((await f.pm.get(child.id)).item.parent, root.id);
   assert.ok((await f.pm.get(child.id)).item.ado_sync_intent);
@@ -3459,9 +3556,7 @@ test("pending inverse endpoint refuses unagreed local relation ownership until A
 test("round-4 graph ownership covers every affected endpoint regardless of selection or direction", async (t) => {
   for (const relation of ["System.LinkTypes.Hierarchy-Forward", "System.LinkTypes.Hierarchy-Reverse"]) {
     for (const edit of ["clear", "retarget", "dependency-and-clear"] as const) await t.test(`${relation}:${edit}`, async (sub) => {
-      const f = await fixture(sub, [workItem(1), workItem(2), workItem(3)]);
-      assert.equal((await f.command("import")).ok, true);
-      const rows = (await f.pm.listAllComplete()).items;
+      const { f, rows } = await importedFixture(sub, [workItem(1), workItem(2), workItem(3)]);
       const childRemote = relation.endsWith("Forward") ? 2 : 1;
       const parentRemote = childRemote === 2 ? 1 : 2;
       const child = rows.find((item) => item.ado_id === childRemote)!, parent = rows.find((item) => item.ado_id === parentRemote)!;
@@ -3516,7 +3611,7 @@ test("round-4 first-import partial bases produce portable JSON and TOON resoluti
   let changed = false;
   const result = await f.observed("import", (event) => {
     if (!changed && event.boundary === "local" && event.phase === "after" && event.operation === "create") {
-      changed = true; f.items.get(1)!.fields["System.Title"] = "Concurrent remote title"; f.items.get(1)!.rev++;
+      changed = true; advanceAzureFields(f, 1, { "System.Title": "Concurrent remote title" });
     }
   });
   assert.equal(changed, true); assert.equal(result.code, "ADO_CONFLICT");
@@ -3546,9 +3641,8 @@ test("round-4 first-import partial bases produce portable JSON and TOON resoluti
 });
 
 test("round-4 all partial-base masks retain unknown coordinates across resolution projection and validation", async (t) => {
-  const f = await fixture(t);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm), local: ReturnType<typeof localValues> = { ...localValues(item), relations: [] }, keys = Object.keys(local);
+  const { f, item } = await importedFixture(t);
+  const local: ReturnType<typeof localValues> = { ...localValues(item), relations: [] }, keys = Object.keys(local);
   const remote = workItem(1, { "System.Title": "Changed title", "System.Description": "Changed details", "System.State": "Active",
     "Microsoft.VSTS.Common.Priority": 3, "System.Tags": "different", "System.AssignedTo": "other@example.invalid", "System.AreaPath": "Project\\Other", "System.IterationPath": "Project\\Other" }, 2);
   const maps = { imports: IMPORT_STATE_MAP, exports: STATE_MAP }, template = await resolver(f).plan(item.id);
@@ -3571,10 +3665,10 @@ test("round-4 all partial-base masks retain unknown coordinates across resolutio
 test("round-4 agreed graph endpoints retain local edits even without a pending integration intent", async (t) => {
   for (const edit of ["clear", "retarget", "dependency-remove"] as const) await t.test(edit, async (sub) => {
     const f = await fixture(sub, [1, 2, 3, 4].map((id) => workItem(id)));
-    f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }];
+    setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Hierarchy-Forward", 2)]);
     f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/1` },
       { rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/4` }];
-    f.items.get(4)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/2` }];
+    setAzureLinks(f, 4, [azureLink(f, "System.LinkTypes.Related", 2)]);
     assert.equal((await f.command("import")).ok, true);
     const rows = (await f.pm.listAllComplete()).items;
     const child = rows.find((item) => item.ado_id === 2)!, peer = rows.find((item) => item.ado_id === 4)!;
@@ -3582,10 +3676,10 @@ test("round-4 agreed graph endpoints retain local edits even without a pending i
     await f.pm.update(child.id, edit === "retarget" ? { parent: peer.id } : edit === "dependency-remove" ? { depRemove: [peer.id] } : { unset: ["parent"] });
     // A symmetric related edge is gone only after both stored directions are removed.
     if (edit === "dependency-remove") await f.pm.update(peer.id, { depRemove: [child.id] });
-    f.items.get(1)!.relations = []; f.items.get(1)!.rev++;
+    setAzureLinks(f, 1, [], true);
     f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/3` },
       { rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/4` }]; f.items.get(2)!.rev++;
-    f.items.get(3)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }]; f.items.get(3)!.rev++;
+    setAzureLinks(f, 3, [azureLink(f, "System.LinkTypes.Hierarchy-Forward", 2)], true);
     f.response("wiql", { workItems: [{ id: 3 }] });
     const before = snapshot(f.pmRoot);
     for (const dryRun of [false, true]) {
@@ -3599,13 +3693,12 @@ test("round-4 agreed graph endpoints retain local edits even without a pending i
 
 test("round-4 prospective remote sources must authorize existing endpoints before local creation", async (t) => {
   const f = await fixture(t, [workItem(1), workItem(2)]);
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }];
-  f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/1` }];
+  linkAzureParentAndChild(f);
   assert.equal((await f.command("import")).ok, true);
   const child = (await f.pm.listAllComplete()).items.find((item) => item.ado_id === 2)!;
   await f.pm.update(child.id, { unset: ["parent"] });
-  f.items.get(1)!.relations = []; f.items.get(1)!.rev++;
-  f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/4` }]; f.items.get(2)!.rev++;
+  setAzureLinks(f, 1, [], true);
+  setAzureLinks(f, 2, [azureLink(f, "System.LinkTypes.Hierarchy-Reverse", 4)], true);
   f.items.set(4, { ...workItem(4), relations: [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }] });
   f.response("wiql", { workItems: [{ id: 4 }] });
   const before = snapshot(f.pmRoot);
@@ -3619,8 +3712,7 @@ test("round-4 prospective remote sources must authorize existing endpoints befor
 
 test("round-4 prospective graph identities never reach native SDK persistence", async (t) => {
   const f = await fixture(t, [workItem(1), workItem(2)]);
-  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }];
-  f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/1` }];
+  linkAzureParentAndChild(f);
   const result = await f.command("sync");
   assert.equal(result.ok, true, JSON.stringify(result));
   const rows = (await f.pm.listAllComplete()).items;
@@ -3636,13 +3728,10 @@ test("round-4 prospective graph identities never reach native SDK persistence", 
 });
 
 test("round-4 closed unassigned items can apply reviewed partial-base choices", async (t) => {
-  const f = await fixture(t, [workItem(1, { "System.State": "Closed", "System.AssignedTo": "" })]);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm);
-  await f.setFields(item.id, { ado_sync_base: JSON.stringify({ ado_base_partial: 1, relations: [] }) });
-  f.items.get(1)!.fields["System.Title"] = "Reviewed closed title"; f.items.get(1)!.rev++;
-  const service = resolver(f), plan = choices(await service.plan(item.id), "remote");
-  assert.equal((await service.apply(plan)).ok, true);
+  const { f, item } = await importedFixture(t, [workItem(1, { "System.State": "Closed", "System.AssignedTo": "" })]);
+  await seedPartialBase(f, item.id);
+  advanceAzureFields(f, 1, { "System.Title": "Reviewed closed title" });
+  const { service, plan } = await applyRemoteDecision(f, item.id);
   assert.equal((await f.pm.get(item.id)).item.title, "Reviewed closed title");
   const settled = (await f.pm.get(item.id)).item;
   assert.equal(settled.status, "closed");
@@ -3656,7 +3745,7 @@ test("round-4 closed unassigned items can apply reviewed partial-base choices", 
 test("round-4 SDK storage refusal preserves project links and returns actionable configuration without writes", async (t) => {
   for (const storage of ["runtime-only", "authoritative-link"]) await t.test(storage, async (sub) => {
     const { f, item } = await importedFixture(sub);
-    f.items.get(1)!.fields["System.Title"] = "Reviewed value"; f.items.get(1)!.rev++;
+    advanceAzureFields(f, 1, { "System.Title": "Reviewed value" });
     const service = resolver(f), plan = choices(await service.plan(item.id), "remote");
     const scope = join(f.pmRoot, "extensions/pm-ado/node_modules/@unbrained"); mkdirSync(scope, { recursive: true });
     const link = join(scope, "pm-cli"); symlinkSync(join(repo, "node_modules/@unbrained/pm-cli"), link, "junction");
@@ -3680,10 +3769,8 @@ test("round-4 SDK storage refusal preserves project links and returns actionable
 });
 
 test("round-4 canonical status aliases preserve native close semantics during import", async (t) => {
-  for (const initial of ["New", "Closed"]) await t.test(initial, async (sub) => {
-    const { f, item } = await importedFixture(sub, [workItem(1, { "System.State": initial, "System.AssignedTo": "" })]);
-    f.env.ADO_STATUS_MAP = JSON.stringify({ ...IMPORT_STATE_MAP, Closed: "CLOSED" });
-    f.items.get(1)!.fields["System.State"] = "Closed"; f.items.get(1)!.fields["System.Title"] = "Canonical imported title"; f.items.get(1)!.rev++;
+  await forEachCloseOrigin(t, async ({ f, item }, initial) => {
+    stageCanonicalClose(f, "Canonical imported title");
     const imported = await f.command("import");
     assert.equal(imported.ok, true, JSON.stringify(imported));
     const after = (await f.pm.get(item.id)).item;
@@ -3694,15 +3781,13 @@ test("round-4 canonical status aliases preserve native close semantics during im
 });
 
 test("round-4 canonical status aliases preserve native close semantics during partial resolution", async (t) => {
-  for (const initial of ["New", "Closed"]) await t.test(initial, async (sub) => {
-    const { f, item } = await importedFixture(sub, [workItem(1, { "System.State": initial, "System.AssignedTo": "" })]);
-    await f.setFields(item.id, { ado_sync_base: JSON.stringify({ ado_base_partial: 1, relations: [] }) });
-    f.items.get(1)!.fields["System.State"] = "Closed"; f.items.get(1)!.fields["System.Title"] = "Canonical resolved title"; f.items.get(1)!.rev++;
+  await forEachCloseOrigin(t, async ({ f, item }, initial) => {
+    await seedPartialBase(f, item.id);
+    f.items.get(1)!.fields["System.State"] = "Closed"; advanceAzureFields(f, 1, { "System.Title": "Canonical resolved title" });
     const before = process.env.ADO_STATUS_MAP;
     process.env.ADO_STATUS_MAP = JSON.stringify({ ...IMPORT_STATE_MAP, Closed: "CLOSED" });
     try {
-      const service = resolver(f), plan = choices(await service.plan(item.id), "remote");
-      assert.equal((await service.apply(plan)).ok, true);
+      const { service, plan } = await applyRemoteDecision(f, item.id);
       const after = (await f.pm.get(item.id)).item;
       assert.equal(after.status, "closed"); assert.equal(after.title, "Canonical resolved title");
       assert.equal(typeof after.closed_at, "string");
@@ -3714,11 +3799,8 @@ test("round-4 canonical status aliases preserve native close semantics during pa
 
 
 test("round-4 canonical status aliases survive an interrupted close and resume", async (t) => {
-  const f = await fixture(t, [workItem(1, { "System.AssignedTo": "" })]);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm);
-  f.env.ADO_STATUS_MAP = JSON.stringify({ ...IMPORT_STATE_MAP, Closed: "CLOSED" });
-  f.items.get(1)!.fields["System.State"] = "Closed"; f.items.get(1)!.fields["System.Title"] = "Interrupted canonical close"; f.items.get(1)!.rev++;
+  const { f, item } = await importedFixture(t, [workItem(1, { "System.AssignedTo": "" })]);
+  stageCanonicalClose(f, "Interrupted canonical close");
   let hit = false;
   await f.observed("import", (event) => {
     if (!hit && event.boundary === "local" && event.phase === "after" && event.operation === "update") {
@@ -3739,15 +3821,12 @@ test("round-4 canonical status aliases survive an interrupted close and resume",
 test("round-5 Done mapped to CLOSED applies and replays through normalized agreement", async (t) => {
   const { f, item } = await importedFixture(t);
   f.items.get(1)!.fields["System.State"] = "Done";
-  f.items.get(1)!.fields["System.Title"] = "Reviewed Done title"; f.items.get(1)!.rev++;
+  advanceAzureFields(f, 1, { "System.Title": "Reviewed Done title" });
   const previous = process.env.ADO_STATUS_MAP;
   process.env.ADO_STATUS_MAP = JSON.stringify({ Done: "CLOSED" });
   try {
-    const service = resolver(f), plan = choices(await service.plan(item.id), "remote");
-    assert.equal((await service.apply(plan)).ok, true);
-    const before = snapshot(f.pmRoot);
-    assert.equal((await service.apply(plan)).replayed, true);
-    assert.deepEqual(snapshot(f.pmRoot), before);
+    const { service, plan } = await applyRemoteDecision(f, item.id);
+    await assertReplayUnchanged(f, service, plan);
     assert.equal((await f.pm.get(item.id)).item.status, "closed");
     assert.equal(f.items.get(1)!.fields["System.State"], "Done");
     assert.equal(f.requests.filter((request) => request.method === "PATCH").length, 0);
@@ -3769,7 +3848,7 @@ test("round-5 all configured mappings and SDK-accepted status spellings choose a
         process.env.ADO_STATUS_MAP = JSON.stringify({ [wire]: spelling });
         const remote = f.items.get(1)!;
         remote.fields["System.State"] = wire; remote.fields["System.Title"] = `Reviewed alias ${++cases}`; remote.rev++;
-        await f.setFields(item.id, { ado_sync_base: JSON.stringify({ ado_base_partial: 1, relations: [] }) });
+        await seedPartialBase(f, item.id);
         const service = resolver(f), plan = choices(await service.plan(item.id), "remote");
         assert.equal((await service.apply(JSON.parse(JSON.stringify(plan)))).ok, true, `${wire}: ${spelling}`);
         assert.equal((await f.pm.get(item.id)).item.status, target, `${wire}: native status`);
@@ -3785,9 +3864,8 @@ test("round-5 all configured mappings and SDK-accepted status spellings choose a
 });
 
 test("round-5 JSON and TOON plans, artifact apply, ID prefixes and map aliases share normalized coordinates", async (t) => {
-  const f = await fixture(t);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm), remote = f.items.get(1)!;
+  const { f, item } = await importedFixture(t);
+  const remote = f.items.get(1)!;
   remote.fields["System.State"] = "Done"; remote.fields["System.Title"] = " \tReviewed CLI title\u00a0"; remote.rev++;
   f.env.ADO_STATUS_MAP = JSON.stringify({ Done: " CLOSED " });
   f.env.ADO_EXPORT_STATE_MAP = JSON.stringify({ " CLOSED ": "Done" });
@@ -3810,7 +3888,7 @@ test("round-5 JSON and TOON plans, artifact apply, ID prefixes and map aliases s
   const replayed = await f.host(["ado", "resolve-apply", "--artifact", artifact, "--output-format", "toon"]);
   assert.equal(replayed.code, 0, replayed.stdout + replayed.stderr); assert.match(replayed.stdout, /replayed: true/u);
   assert.deepEqual(snapshot(f.pmRoot), before);
-  const settled = (await f.pm.get(item.id)).item; assert.equal(settled.status, "closed"); assert.equal(settled.title, "Reviewed CLI title");
+  await assertSettledTitle(f, item.id, "Reviewed CLI title");
   assert.equal(f.requests.filter((request) => request.method === "PATCH").length, 0);
 });
 
@@ -3847,16 +3925,9 @@ test("round-5 actual released version-2 plans pending intents and receipts remai
 
 
 test("round-5 injected SDK normalization and canonical scope work without a package module link", async (t) => {
-  const f = await fixture(t);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm), remote = f.items.get(1)!;
-  const isolated = mkdtempSync(join(tmpdir(), "ado-injected-runtime-"));
-  t.after(() => rmSync(isolated, { recursive: true, force: true }));
-  cpSync(join(repo, "dist"), join(isolated, "dist"), { recursive: true });
-  writeFileSync(join(isolated, "package.json"), JSON.stringify({ type: "module" }));
-  const request = createRequire(join(isolated, "dist/index.js"));
-  assert.throws(() => request.resolve("@unbrained/pm-cli/sdk"), /Cannot find module/u);
-  const copied = request(join(isolated, "dist/index.js")) as typeof Package;
+  const { f, item } = await importedFixture(t);
+  const remote = f.items.get(1)!;
+  const copied = isolatedPackage(t, join(repo, "dist"))("./index.js") as typeof Package;
   const config = { orgUrl: f.org, project: "Project", token: "synthetic-token" };
   const padded = { ...config, orgUrl: ` ${f.org}/// `, project: " Project " };
   assert.equal(copied.resolutionScopeReference(padded), copied.resolutionScopeReference(config));
@@ -3881,9 +3952,8 @@ test("round-5 injected SDK normalization and canonical scope work without a pack
 
 
 test("round-5 unprepared version-2 coordinates normalize on first apply interrupted prepare and replay", async (t) => {
-  const f = await fixture(t);
-  assert.equal((await f.command("import")).ok, true);
-  const item = await row(f.pm), remote = f.items.get(1)!;
+  const { f, item } = await importedFixture(t);
+  const remote = f.items.get(1)!;
   const previousImports = process.env.ADO_STATUS_MAP, previousExports = process.env.ADO_EXPORT_STATE_MAP;
   const maps = { imports: { ...IMPORT_STATE_MAP, Done: " CLOSED " }, exports: STATE_MAP };
   process.env.ADO_STATUS_MAP = JSON.stringify(maps.imports); process.env.ADO_EXPORT_STATE_MAP = JSON.stringify(maps.exports);
@@ -3893,13 +3963,11 @@ test("round-5 unprepared version-2 coordinates normalize on first apply interrup
     delete plan.normalization;
     plan.fields = resolutionFields(item, remote, maps, false); plan.mapping = resolutionDigest(maps);
     const reviewed = choices(plan, "remote");
-    await assert.rejects(resolver(f, () => { throw new Error("Interrupted legacy prepare"); }).apply(reviewed), { code: "ado_partial_apply" });
-    const pending = JSON.parse(String((await f.pm.get(item.id)).item.ado_resolution_intent)) as { values: Record<string, unknown>; remote_values?: Record<string, unknown> };
+    const pending = await interruptedLegacyPrepare(f, item.id, reviewed) as { values: Record<string, unknown>; remote_values?: Record<string, unknown> };
     assert.equal(pending.values.status, " CLOSED "); assert.equal(Object.hasOwn(pending, "remote_values"), false);
     assert.equal((await service.apply(reviewed)).ok, true);
-    const before = snapshot(f.pmRoot); assert.equal((await service.apply(reviewed)).replayed, true);
-    assert.deepEqual(snapshot(f.pmRoot), before);
-    const settled = (await f.pm.get(item.id)).item; assert.equal(settled.status, "closed"); assert.equal(settled.title, "Legacy reviewed title");
+    await assertReplayUnchanged(f, service, reviewed);
+    await assertSettledTitle(f, item.id, "Legacy reviewed title");
     assert.equal(remote.fields["System.State"], "Done"); assert.equal(f.requests.filter((request) => request.method === "PATCH").length, 0);
   } finally {
     if (previousImports === undefined) delete process.env.ADO_STATUS_MAP; else process.env.ADO_STATUS_MAP = previousImports;
@@ -3979,9 +4047,8 @@ test("diagnostic read failures retain revision-conflict semantics in SDK and JSO
 test("forward-only resolution settles with stale sync intent and replay adds no writes", async (t) => {
   const { f, item } = await importedFixture(t);
   await f.setFields(item.id, { ado_sync_intent: "obsolete legacy checkpoint" });
-  f.items.get(1)!.fields["System.Title"] = "Reviewed remote title"; f.items.get(1)!.rev++;
-  const service = resolver(f), plan = choices(await service.plan(item.id), "remote");
-  assert.equal((await service.apply(plan)).ok, true);
+  advanceAzureFields(f, 1, { "System.Title": "Reviewed remote title" });
+  const { service, plan } = await applyRemoteDecision(f, item.id);
   assert.equal((await f.pm.get(item.id)).item.title, "Reviewed remote title");
   assert.equal((await f.pm.get(item.id)).item.ado_sync_intent, undefined);
   const before = snapshot(f.pmRoot);
@@ -3997,8 +4064,8 @@ test("forward-only unbased inverse endpoint conflicts without mutating either gr
     const rows = (await f.pm.listAllComplete()).items, child = rows.find((item) => item.ado_id === 2)!;
     if (partial) await f.setFields(child.id, { ado_sync_base: JSON.stringify({ ado_base_partial: 1, ado_base_fields: ["title"], title: child.title }) });
     else await f.setFields(child.id, {}, ["ado_sync_base"]);
-    f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }]; f.items.get(1)!.rev++;
-    f.response("wiql", { workItems: [{ id: 1 }] });
+    setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Hierarchy-Forward", 2)], true);
+    queryAzureIds(f, [1]);
     const before = snapshot(f.pmRoot), result = await f.observed("sync", () => {}, { limit: 1 });
     assert.equal(result.kind, "sync_conflict", JSON.stringify(result));
     assert.equal(result.sync_conflict?.pm_id, child.id);
@@ -4025,10 +4092,10 @@ test("forward-only invalid imported priority is refused before tracker or Azure 
 
 /** A real SDK policy hook's non-conflict refusal must not be misreported as a stale write. */
 test("forward-only native validation hook preserves non-conflict SDK errors without writes", async (t) => {
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) await t.test(name, async (sub) => {
+  for (const [name, implementation] of syncImplementations) await t.test(name, async (sub) => {
     const f = await fixture(sub);
     assert.equal((await f.command("import")).ok, true);
-    f.items.get(1)!.fields["System.Title"] = "Refused by native policy"; f.items.get(1)!.rev++;
+    advanceAzureFields(f, 1, { "System.Title": "Refused by native policy" });
     const sdk = loadResolutionSdk(), before = snapshot(f.pmRoot);
     let invoked = false;
     const result = await f.observed("import", (event) => {
@@ -4048,9 +4115,7 @@ test("forward-only native validation hook preserves non-conflict SDK errors with
 /** An owned source relation never authorizes overwriting another endpoint's later local edit. */
 test("forward-only indirect endpoints preserve pre-existing peer edits in import export and sync", async (t) => {
   for (const mode of ["import", "export", "sync"] as const) for (const edit of ["clear", "retarget"] as const) await t.test(`${mode}:${edit}`, async (sub) => {
-    const f = await fixture(sub, [workItem(1), workItem(2), workItem(3), workItem(4)]);
-    assert.equal((await f.command("import")).ok, true);
-    const rows = (await f.pm.listAllComplete()).items;
+    const { f, rows } = await importedFixture(sub, [workItem(1), workItem(2), workItem(3), workItem(4)]);
     const [source, peerParent, child, ancestor] = rows as [typeof rows[number], typeof rows[number], typeof rows[number], typeof rows[number]];
     const sourceId = Number(source.ado_id), peerId = Number(peerParent.ado_id), childId = Number(child.ado_id), ancestorId = Number(ancestor.ado_id);
     if (edit === "clear") {
@@ -4088,7 +4153,7 @@ test("forward-only indirect endpoints preserve pre-existing peer edits in import
 
 /** Unknown legacy base fields require an explicit choice rather than overwrite authority. */
 test("forward-only import preserves local fields missing from legacy and partial bases", async (t) => {
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) for (const partial of [false, true]) await t.test(`${name}:${partial}`, async (sub) => {
+  for (const [name, implementation] of syncImplementations) for (const partial of [false, true]) await t.test(`${name}:${partial}`, async (sub) => {
     const { f, item } = await importedFixture(sub);
     await f.pm.update(item.id, { title: "Peer legacy title", body: "Keep peer context" });
     if (partial) await f.setFields(item.id, { ado_sync_base: JSON.stringify({ ado_base_partial: 1, ado_base_fields: ["relations"], relations: [] }) });
@@ -4107,20 +4172,20 @@ test("forward-only import preserves local fields missing from legacy and partial
 
 /** Native agreement history survives a narrowed mutable cache, but never authorizes a later peer edit. */
 test("release gate import allows acknowledged scalars beside new items and refuses peer edits without git", async (t) => {
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) {
+  for (const [name, implementation] of syncImplementations) {
     for (const edit of ["none", "unchanged", "title", "aba", "during-read"]) await t.test(`${name}:${edit}`, async (sub) => {
       const f = await fixture(sub, [workItem(1, { "System.State": "Closed" })]);
       f.env.GIT_CEILING_DIRECTORIES = tmpdir(); f.env.PATH = f.pmRoot;
       assert.equal((await f.command("import")).ok, true);
       const item = await row(f.pm);
-      await f.setFields(item.id, { ado_sync_base: JSON.stringify({ ado_base_partial: 1, relations: [] }) });
+      await seedPartialBase(f, item.id);
       if (edit === "title" || edit === "aba") {
         await f.pm.update(item.id, { title: "Concurrent native title" });
         if (edit === "aba") await f.pm.update(item.id, { title: item.title });
       }
       if (edit !== "unchanged") {
         f.items.get(1)!.fields["System.Title"] = "Next remote title";
-        f.items.get(1)!.fields["System.State"] = "New"; f.items.get(1)!.rev++;
+        advanceAzureFields(f, 1, { "System.State": "New" });
       }
       for (const id of [2, 3]) f.items.set(id, workItem(id));
       let peer = snapshot(f.pmRoot), edited = false;
@@ -4158,7 +4223,7 @@ test("review initial import adopts untouched birth fields but refuses every post
     title: { title: "Peer title" }, description: { description: "Peer description" }, status: { status: "in_progress" },
     priority: { priority: 0 }, tags: { tags: '["peer"]' }, assignee: { unset: ["assignee"] },
   };
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) {
+  for (const [name, implementation] of syncImplementations) {
     for (const edit of ["none", "body", ...Object.keys(edits), "ado_area_path", "ado_iteration_path", "aba"]) await t.test(`${name}:${edit}`, async (sub) => {
       const f = await fixture(sub, [workItem(1, { "System.State": "Closed" })]);
       const { item } = await f.pm.create({ type: "Task", title: "Native seed", description: "Seed text", status: "blocked",
@@ -4171,9 +4236,7 @@ test("review initial import adopts untouched birth fields but refuses every post
         if (edit === "aba") await f.pm.update(item.id, { title: item.title });
       }
       const before = snapshot(f.pmRoot);
-      const preview = await f.observed("import", () => {}, { dryRun: true }, undefined, implementation);
-      assert.deepEqual(snapshot(f.pmRoot), before);
-      const result = await f.observed("import", () => {}, {}, undefined, implementation);
+      const { preview, result } = await previewThenImport(f, before, implementation);
       assert.equal(preview.ok, result.ok, "initialization uses the same history proof in preview and apply");
       if (edit === "none" || edit === "body") {
         assert.equal(result.ok, true, JSON.stringify(result));
@@ -4190,7 +4253,7 @@ test("review initial import adopts untouched birth fields but refuses every post
 });
 
 test("review initial import initializes selected birth graph endpoints and refuses unselected or edited endpoints", async (t) => {
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) {
+  for (const [name, implementation] of syncImplementations) {
     for (const selection of ["selected", "unselected", "peer"]) await t.test(`${name}:${selection}`, async (sub) => {
       const f = await fixture(sub, [workItem(1), workItem(2)]);
       const seeds: runtimeSdk.ItemMetadata[] = [];
@@ -4203,13 +4266,10 @@ test("review initial import initializes selected birth graph endpoints and refus
         const { item } = await f.pm.create({ type: "Task", title: "Peer parent" });
         await f.pm.update(seeds[1]!.id, { parent: item.id });
       }
-      f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }];
-      f.items.get(2)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Reverse", url: `${f.org}/_apis/wit/workItems/1` }];
+      linkAzureParentAndChild(f);
       f.response("wiql", { workItems: (selection === "unselected" ? [1] : [1, 2]).map((id) => ({ id })) });
       const before = snapshot(f.pmRoot);
-      const preview = await f.observed("import", () => {}, { dryRun: true }, undefined, implementation);
-      assert.deepEqual(snapshot(f.pmRoot), before);
-      const result = await f.observed("import", () => {}, {}, undefined, implementation);
+      const { preview, result } = await previewThenImport(f, before, implementation);
       assert.equal(result.ok, preview.ok);
       if (selection === "selected") {
         assert.equal(result.ok, true, JSON.stringify(result));
@@ -4225,7 +4285,7 @@ test("review initial import initializes selected birth graph endpoints and refus
 });
 
 test("review initial import preserves legacy items with no native birth proof", async (t) => {
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) for (const history of ["absent", "birth-root", "root", "legacy-root", "owned-root", "owned-legacy-root"]) await t.test(`${name}:${history}`, async (sub) => {
+  for (const [name, implementation] of syncImplementations) for (const history of ["absent", "birth-root", "root", "legacy-root", "owned-root", "owned-legacy-root"]) await t.test(`${name}:${history}`, async (sub) => {
     const f = await fixture(sub), { item } = await f.pm.create({ type: "Task", title: "Legacy template", assignee: "legacy-agent" });
     const settings = await runtimeSdk.readSettings(f.pmRoot), id = "fixture-legacy";
     // Construct a previously persisted item without manufacturing or removing a history stream.
@@ -4260,7 +4320,7 @@ test("review initial import preserves legacy items with no native birth proof", 
 
 /** Interrupted creation recovery must use the observed revision in both preview and export. */
 test("review-46 recovered creation exports only at its accepted revision before acknowledging a base", async (t) => {
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) {
+  for (const [name, implementation] of syncImplementations) {
     for (const checkpoint of ["missing", "stale"]) for (const peer of [false, true]) await t.test(`${name}:${checkpoint}:peer=${peer}`, async (sub) => {
       const f = await fixture(sub, []);
       const { item } = await f.pm.create({ type: "Task", title: "Original creation" });
@@ -4312,23 +4372,21 @@ test("review-46 invalid outbox revisions refuse without journals or remote calls
 
 /** Neither housekeeping nor relation preflight may mutate a tracker after a detected conflict. */
 test("review-46 scalar revision and inverse relation conflicts retain every pending intent without writes", async (t) => {
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) {
+  for (const [name, implementation] of syncImplementations) {
     for (const conflict of ["scalar", "revision", "relation", "none"]) await t.test(`${name}:${conflict}`, async (sub) => {
-      const f = await fixture(sub, [workItem(1), workItem(2), workItem(3)]);
-      assert.equal((await f.command("import")).ok, true);
-      const rows = (await f.pm.listAllComplete()).items;
+      const { f, rows } = await importedFixture(sub, [workItem(1), workItem(2), workItem(3)]);
       const a = rows.find((item) => item.ado_id === 1)!, b = rows.find((item) => item.ado_id === 2)!, c = rows.find((item) => item.ado_id === 3)!;
       await f.setFields(a.id, { ado_sync_intent: JSON.stringify({ schema: "pm-ado/local/2", scope: "obsolete", plan: "retained-until-valid" }) });
       if (conflict === "scalar") {
         await f.pm.update(a.id, { title: "Local competing title" });
-        f.items.get(1)!.fields["System.Title"] = "Remote competing title"; f.items.get(1)!.rev++;
+        advanceAzureFields(f, 1, { "System.Title": "Remote competing title" });
       } else if (conflict === "revision") {
         await f.pm.update(a.id, { title: "Local stale-revision export" });
         f.items.get(1)!.rev++;
       } else if (conflict === "relation") {
         await f.pm.update(b.id, { parent: c.id });
-        f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Hierarchy-Forward", url: `${f.org}/_apis/wit/workItems/2` }]; f.items.get(1)!.rev++;
-        f.response("wiql", { workItems: [{ id: 1 }] });
+        setAzureLinks(f, 1, [azureLink(f, "System.LinkTypes.Hierarchy-Forward", 2)], true);
+        queryAzureIds(f, [1]);
       }
       f.env.GIT_CEILING_DIRECTORIES = tmpdir(); f.env.PATH = f.pmRoot;
       const before = snapshot(f.pmRoot);
@@ -4350,19 +4408,13 @@ test("review-46 scalar revision and inverse relation conflicts retain every pend
 
 /** A proven outgoing graph is not permission to erase an edit made after the accepted PATCH. */
 test("review-46 recovered relation PATCH refuses a later local deletion before cleanup", async (t) => {
-  for (const [name, implementation] of [["source", runSyncCommand], ["built", runBuiltSyncCommand]] as const) {
+  for (const [name, implementation] of syncImplementations) {
     for (const edit of ["none", "delete", "remote"] as const) await t.test(`${name}:${edit}`, async (sub) => {
       const { f, rows } = await importedFixture(sub, [workItem(1), workItem(2)]);
       const item = rows.find((row) => row.ado_id === 1)!, peer = rows.find((row) => row.ado_id === 2)!;
       await f.pm.update(item.id, { parent: peer.id });
-      f.items.get(1)!.fields["System.Title"] = "Remote title"; f.items.get(1)!.rev++;
-      let hit = false;
-      await f.observed("sync", (event) => {
-        if (event.boundary === "remote" && event.phase === "after" && event.operation.startsWith("PATCH")) {
-          hit = true; throw new Error("Stop after accepted relation PATCH");
-        }
-      }, { limit: 1 }, undefined, implementation);
-      assert.equal(hit, true);
+      advanceAzureFields(f, 1, { "System.Title": "Remote title" });
+      await interruptAcceptedSyncPatch(f, "Stop after accepted relation PATCH", { limit: 1 }, implementation);
       if (edit === "delete") await f.pm.update(item.id, { unset: ["parent"] });
       else if (edit === "remote") {
         f.items.get(1)!.relations = [...f.items.get(1)!.relations!, { rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/2` }];
@@ -4407,8 +4459,6 @@ async function legacyLocalDecision(t: test.TestContext, maps = { imports: IMPORT
 async function assertLegacyReplay(f: Awaited<ReturnType<typeof fixture>>, service: AdoResolutionService, reviewed: ResolutionPlan): Promise<void> {
   assert.equal((await service.apply(reviewed)).ok, true);
   assert.equal(f.items.get(1)!.fields["System.Title"], "Legacy local decision");
-  const before = snapshot(f.pmRoot);
-  assert.equal((await service.apply(reviewed)).replayed, true);
-  assert.deepEqual(snapshot(f.pmRoot), before);
+  await assertReplayUnchanged(f, service, reviewed);
   assert.equal(f.requests.filter((request) => request.method === "PATCH").length, 1);
 }

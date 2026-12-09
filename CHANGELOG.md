@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.12.9 - 2026-12-09
+
+### Dependencies
+
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#168](https://github.com/unbraind/pm-ado/pull/168))
+- Bump the pm-github-workflows group with 2 updates ([#167](https://github.com/unbraind/pm-ado/pull/167))
+- Bump the pm-toolchain group with 2 updates ([#169](https://github.com/unbraind/pm-ado/pull/169))
+
 ## 2026.12.8 - 2026-12-08
 
 No changes.

@@ -1,5 +1,5 @@
 /** Negative compile-time contracts supplement declaration snapshots; checked by build:test. */
-import type { SyncCommandResult } from "../sync.ts";
+import type { pmCreateFields, pmFields, SyncCommandResult } from "../sync.ts";
 import type { RefreshSaved } from "../refresh.ts";
 const common = { dry_run: true, plans: [], conflicts: [], diagnostics: [] };
 // @ts-expect-error A successful receipt cannot carry a refusal code.
@@ -15,7 +15,6 @@ void [successWithCode, failureWithoutExit, unknownRevision, validSuccess, validF
 
 /** New-item fields compose directly with the public SDK; update clears stay update-only. */
 import type { PmClient } from "@unbrained/pm-cli/sdk";
-import type { pmCreateFields, pmFields } from "../sync.ts";
 declare const createFields: ReturnType<typeof pmCreateFields>;
 declare const updateFields: ReturnType<typeof pmFields>;
 const createOptions: Parameters<PmClient["create"]>[0] = { ...createFields, type: "Task" };

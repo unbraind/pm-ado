@@ -1,3 +1,4 @@
+import { listenOnLoopback, closeServer } from "./helpers/http-fixture.ts";
 import { testDepth } from "./support/depth.ts";
 import { relocateNodePreloads } from "./helpers/process-fixture.ts";
 /** Strict refresh compiler contracts and SDK read-only acceptance. */
@@ -5,20 +6,16 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
-import { symlinkSync } from "node:fs";
-import { resolve } from "node:path";
-import { resolutionFields, resolutionDigest, STATE_MAP } from "../index.ts";
-import { mergeSyncValues, IMPORT_STATE_MAP } from "../sync.ts";
 import test from "node:test";
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { PmClient, commitItemMutations } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import { advanceSyncBase, baseFields, fieldAtRevision } from "../agreement.ts";
-import { localValues, readBase } from "../sync.ts";
+import { localValues, readBase, mergeSyncValues, IMPORT_STATE_MAP } from "../sync.ts";
 import { runRefreshCommand } from "../refresh.ts";
-import extension, { AdoClient, compileRefreshPlan, observeRefreshPlan, refreshSaved, RefreshRefusal, validateRefreshInput,
+import extension, { AdoClient, resolutionFields, resolutionDigest, STATE_MAP, compileRefreshPlan, observeRefreshPlan, refreshSaved, RefreshRefusal, validateRefreshInput,
   type AdoConfig, type AdoTransport, type RefreshInput, type RefreshField, type RefreshPlan } from "../index.ts";
 
 const config: AdoConfig = { orgUrl: "https://dev.azure.com/example", project: "Example", token: "synthetic-token" };
@@ -168,7 +165,7 @@ test("CLI registration uses host SDK and returns typed refusals without a git ex
     globalThis.fetch = async () => { throw new Error("must not leak"); };
     assert.equal((await command({ fields: "title" })).code, "remote_failure");
     assert.equal(process.exitCode, 2);
-  } finally { process.chdir(cwd); process.env = old; process.exitCode = exit; globalThis.fetch = fetchBefore; }
+  } finally { process.chdir(cwd); process.env = old; process.exitCode = exit; Object.assign(globalThis, { fetch: fetchBefore }); }
 });
 
 test("remote observations and base corruption fail closed without SDK mutations", async (t) => {
@@ -377,8 +374,8 @@ test("round-6 SDK and copied CLI JSON TOON read-back share exact base presence",
   try { await f.pm.update(f.id, { field: [`ado_sync_base=${JSON.stringify({ ...values, ado_base_partial: 1, ado_base_fields: ["status"], ado_agreed_revisions: '{"status":3,"title":3}' })}`] }); }
   finally { process.chdir(cwd); }
   const server = createServer((_req, res) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ value: [{ id: 1, rev: 3, fields: {} }] })); });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done)); t.after(() => new Promise<void>((done) => server.close(() => done())));
-  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const address = await listenOnLoopback(server);
+  t.after(() => closeServer(server));
   const org = `http://127.0.0.1:${address.port}/example`;
   process.chdir(f.root); try { await f.pm.update(f.id, { field: [`ado_org_url=${org}`] }); } finally { process.chdir(cwd); }
   const before = (await f.pm.listAllComplete()).items;

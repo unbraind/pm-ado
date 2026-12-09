@@ -1,3 +1,4 @@
+import { locateNativeItem } from "./native-item.ts";
 /** Forward-only native lifecycle writes; conflicts never restore earlier tracker state. */
 import type * as Sdk from "@unbrained/pm-cli/sdk";
 import { randomUUID } from "node:crypto";
@@ -73,9 +74,7 @@ export class NativeWriteFence {
 
   /** Read authoritative normalized fields through settings-aware SDK location. */
   private async document(id: string): Promise<Sdk.ItemDocument> {
-    const settings = await this.sdk.readSettings(this.pmRoot);
-    const located = await this.sdk.locateItem(this.pmRoot, id, settings.id_prefix, settings.item_format,
-      this.sdk.resolveItemTypeRegistry(settings, this.sdk.getActiveExtensionRegistrations()).type_to_folder);
+    const { settings, located } = await locateNativeItem(this.sdk, this.pmRoot, id);
     if (located === null) throw new NativeHistoryConflict(id, { item: { base: "present", current: null } });
     return (await this.sdk.readLocatedItem(located, { schema: settings.schema })).document;
   }

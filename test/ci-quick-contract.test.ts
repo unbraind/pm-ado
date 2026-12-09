@@ -51,7 +51,9 @@ test("CI Deep uses full model depth and Daily Release runs quick-depth npm and B
   assert.equal(manifest.scripts.prepublishOnly, "npm run release:check");
   const deep = parse(readFileSync(new URL("../.github/workflows/ci-deep.yml", import.meta.url), "utf8"));
   assert.equal(deep.jobs.deep.env.PM_TEST_DEPTH, "full");
-  assert.ok(deep.jobs.deep.steps.some((step: { run?: string }) => step.run?.includes("npm run release:check")));
+  for (const manager of ["npm", "bun"]) {
+    assert.ok(deep.jobs.deep.steps.some((step: { run?: string }) => step.run?.includes(`${manager} run release:check`)), manager);
+  }
   assert.equal(caller.jobs.release.with["verify-script"], "release:check:quick");
   assert.equal(manifest.scripts["release:check:quick"], "node scripts/quick-release-check.ts");
 });
@@ -67,4 +69,11 @@ test("unrecognised npm flags cannot hide a coverage alias from the quick contrac
   const scripts = { quick: "npm run --silent coverage", coverage: "node scripts/coverage-gate.ts" };
   assert.throws(() => commands("quick", [], scripts), /unrecognised npm command: npm run --silent coverage/);
   assert.deepEqual(commands("quick", [], { ...scripts, quick: "npm run coverage" }), ["node scripts/coverage-gate.ts"]);
+});
+
+
+test("PR validation and the release gate both run canonical quality checks before build", () => {
+  const expected = ["tsc --noEmit", "node scripts/lint.ts", "node scripts/duplication-gate.ts", "tsc"];
+  assert.deepEqual(commands("ci:quick").slice(0, expected.length), expected);
+  assert.deepEqual(commands("release:check").slice(0, expected.length), expected);
 });

@@ -1,3 +1,4 @@
+import { previewTransport } from "./preview-transport.ts";
 import { sameScope, normalizeItemReference, normalizeScopeValue, type ValueNormalization, type ItemReferenceNormalization } from "./normalization.ts";
 /** Revision-bound classification previews using the shared contract and Azure's non-saving validator. */
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
@@ -220,11 +221,6 @@ export async function simulateMove(config: AdoConfig, request: AdoTransport, opt
     throw new MoveRefusal("remote_failure");
   }
 }
-/** Timeout-bound transport that cannot redirect validation into a saving endpoint. */
-async function moveTransport(method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>) {
-  const response = await fetch(url, { method, body, headers, redirect: "error", signal: AbortSignal.timeout(30_000) });
-  return { status: response.status, body: await response.text() };
-}
 /** Read the complete host snapshot and delegate rendering to the pm command runtime. */
 export async function runMoveCommand(ctx: CommandHandlerContext) {
   try {
@@ -246,7 +242,7 @@ export async function runMoveCommand(ctx: CommandHandlerContext) {
     }
     // simulateMove resolves only these certified references and snapshot IDs.
     const normalization = { resolveReference: (value: string) => canonical.get(value)! };
-    return await simulateMove({ orgUrl: process.env.ADO_ORG_URL.trim(), project, token: process.env.ADO_TOKEN.trim() }, moveTransport,
+    return await simulateMove({ orgUrl: process.env.ADO_ORG_URL.trim(), project, token: process.env.ADO_TOKEN.trim() }, previewTransport,
       { items: snapshot, ids: references, areaPath: option("area-path"), iterationPath: option("iteration-path"), type: option("type"), expectedFingerprint: option("expect-fingerprint") }, normalization);
   } catch (error) {
     const refusal = error instanceof MoveRefusal || error instanceof ContractRefusal ? error : new MoveRefusal("remote_failure");

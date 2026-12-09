@@ -3,7 +3,7 @@ import { workflowGlobalNpmInstalls } from './global-npm-guard.ts';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { approvedReleaseRefs, caller, callerSource, releaseCallerPolicy } from './helpers/release-caller.ts';
+import { assertReleaseCallerPermissions, approvedReleaseRefs, caller, callerSource, releaseCallerPolicy } from './helpers/release-caller.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -42,10 +42,7 @@ test('no workflow replaces the shared global npm installation', () => {
 test('the caller grants tokenless release permissions only to the pinned job', () => {
   const outcome = releaseCallerPolicy();
   assert.notEqual(outcome.status, 'refused', outcome.errors.join('\n'));
-  assert.deepEqual(caller.permissions, {});
-  assert.deepEqual(caller.jobs.release.permissions, {
-    contents: 'write', 'pull-requests': 'write', actions: 'write', checks: 'read', 'id-token': 'write', issues: 'write',
-  });
+  assertReleaseCallerPermissions();
   assert.doesNotMatch(callerSource, /NODE_AUTH_TOKEN|NPM_TOKEN|secrets:/u);
 });
 

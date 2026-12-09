@@ -1,3 +1,4 @@
+import type { TestContext } from "node:test";
 /**
  * Tests for `scripts/coverage-gate.ts`.
  *
@@ -544,9 +545,9 @@ test("coverage gate propagates non-JSON tsc output as an unexpected error", asyn
   writeStandardGate(fixture.dir, { ignore: ["src.ts"] });
 
   await assert.rejects(
-    () => captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", {
+    () => captureGate(fixture.dir, {
       compiler: { executable: process.execPath, args: [fakeTsc] },
-    }))),
+    }),
     (err: unknown) => err instanceof SyntaxError,
     "the gate must re-throw the JSON.parse SyntaxError, not swallow it",
   );
@@ -633,9 +634,9 @@ test("coverage gate includes tsc stderr in the resolve-failure message", async (
   const fakeTsc = writeNodeCommand(fixture.dir, "fake-tsc", 'console.error("tsconfig syntax error");\nprocess.exit(1);\n');
   writeStandardGate(fixture.dir, { ignore: ["src.ts"] });
 
-  const { code, stderr } = await captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", {
+  const { code, stderr } = await captureGate(fixture.dir, {
     compiler: { executable: process.execPath, args: [fakeTsc] },
-  })));
+  });
   assert.strictEqual(code, 1);
   assert.match(stderr, /could not resolve.*tsconfig/);
   assert.match(stderr, /tsconfig syntax error/, "the tsc stderr must appear in the message");
@@ -665,9 +666,9 @@ test("coverage gate uses default emit paths when tsc output has no compilerOptio
     ignore: ["types.ts"],
   });
 
-  const { code, stdout, stderr } = await captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", {
+  const { code, stdout, stderr } = await captureGate(fixture.dir, {
     compiler: { executable: process.execPath, args: [fakeTsc] },
-  })));
+  });
   assert.strictEqual(code, 0, `gate should pass with default emit paths; stderr: ${stderr}`);
   assert.match(stdout, /thresholds met/);
 });
@@ -779,12 +780,24 @@ test("statement counters merge across real test workers", async (t) => {
   assert.match(result.stdout, /statements 3\/3/);
 });
 
-test("statement report fails closed for missing, malformed and invalid counters", async (t) => {
-  const fixture = createFixture("cg-statement-report-");
+/** Run the real gate with one fixture override and retain both diagnostic streams. */
+function captureGate(dir: string, runtime: Parameters<typeof runCoverageGate>[2]) {
+  return captureOutput(() => Promise.resolve(runCoverageGate(dir, "ignore", runtime)));
+}
+
+/** Create a statement test whose executable can be replaced without changing source coverage. */
+function statementFixture(t: TestContext, prefix: string, statements = 100) {
+  const fixture = createFixture(prefix);
   t.after(fixture.cleanup);
   writeSource(fixture.dir, "src");
   writeTest(fixture.dir, "src", "src");
-  writePackageJson(fixture.dir, { sources: ["src.ts"], tests: [testPath("src")], thresholds: { statements: 0, lines: 100, branches: 100, functions: 100 } });
+  writePackageJson(fixture.dir, { sources: ["src.ts"], tests: [testPath("src")],
+    thresholds: { ...FULL_COVERAGE_THRESHOLDS, statements } });
+  return fixture;
+}
+
+test("statement report fails closed for missing, malformed and invalid counters", async (t) => {
+  const fixture = statementFixture(t, "cg-statement-report-", 0);
   const base = { path: join(fixture.dir, "src.ts"), statementMap: { "0": { start: { line: 1, column: 0 }, end: { line: 1, column: 24 } } }, s: { "0": 1 }, fnMap: {}, f: {}, branchMap: {}, b: {} };
   const reports = [
     "not json", "{}",
@@ -797,36 +810,32 @@ test("statement report fails closed for missing, malformed and invalid counters"
   ];
   for (const report of reports) {
     const command = writeStatementRunner(fixture.dir, report);
-    const result = await captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", { statementRunner: { executable: process.execPath, args: [command] } })));
+    const result = await captureGate(fixture.dir, { statementRunner: { executable: process.execPath, args: [command] } });
     assert.equal(result.code, 1, `corrupt report must fail: ${report}`);
     assert.match(result.stderr, /statement report failure/);
   }
   const extraPath = join(fixture.dir, "unrelated.ts");
   const validCommand = writeStatementRunner(fixture.dir, JSON.stringify({ [base.path]: base, [extraPath]: { ...base, path: extraPath, s: { "0": 0 } } }));
-  const valid = await captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", { statementRunner: { executable: process.execPath, args: [validCommand] } })));
+  const valid = await captureGate(fixture.dir, { statementRunner: { executable: process.execPath, args: [validCommand] } });
   assert.equal(valid.code, 0, valid.stderr);
   assert.match(valid.stdout, /statements 1\/1/, "unrelated reports must not enlarge the denominator");
     // Seed stale successful data: the runner writing nothing must not reuse it.
   writeStatementRunner(fixture.dir, JSON.stringify({ [base.path]: base }));
   writeFileSync(join(fixture.dir, "coverage", "statements", "1.json"), JSON.stringify({ [base.path]: base }));
   const command = writeNodeCommand(fixture.dir, "empty-statements", 'process.removeAllListeners("exit"); process.exit(0);');
-  const result = await captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", { statementRunner: { executable: process.execPath, args: [command] } })));
+  const result = await captureGate(fixture.dir, { statementRunner: { executable: process.execPath, args: [command] } });
   assert.equal(result.code, 1);
   assert.match(result.stderr, /no statement report was written/);
 });
 
 test("statement runner startup, suite and signal failures stop the gate", async (t) => {
-  const fixture = createFixture("cg-statement-runner-");
-  t.after(fixture.cleanup);
-  writeSource(fixture.dir, "src");
-  writeTest(fixture.dir, "src", "src");
-  writePackageJson(fixture.dir, { sources: ["src.ts"], tests: [testPath("src")], thresholds: FULL_COVERAGE_THRESHOLDS });
-  const missing = await captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", { statementRunner: { executable: "missing-statement-runner", args: [] } })));
+  const fixture = statementFixture(t, "cg-statement-runner-");
+  const missing = await captureGate(fixture.dir, { statementRunner: { executable: "missing-statement-runner", args: [] } });
   assert.equal(missing.code, 1);
   assert.match(missing.stderr, /failed to start the statement runner/);
   for (const [source, status] of [["process.exit(7);", 7], ['process.kill(process.pid, "SIGTERM");', 1]] as const) {
     const command = writeNodeCommand(fixture.dir, "failed-statements", source);
-    const result = await captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", { statementRunner: { executable: process.execPath, args: [command] } })));
+    const result = await captureGate(fixture.dir, { statementRunner: { executable: process.execPath, args: [command] } });
     assert.equal(result.code, status);
   }
 });
@@ -844,11 +853,7 @@ test("statement threshold configuration rejects absent and invalid values", asyn
 
 
 test("statement instrumentation preserves existing Node options", async (t) => {
-  const fixture = createFixture("cg-statement-options-");
-  t.after(fixture.cleanup);
-  writeSource(fixture.dir, "src");
-  writeTest(fixture.dir, "src", "src");
-  writePackageJson(fixture.dir, { sources: ["src.ts"], tests: [testPath("src")], thresholds: FULL_COVERAGE_THRESHOLDS });
+  const fixture = statementFixture(t, "cg-statement-options-");
   writeFileSync(join(fixture.dir, testPath("src")), `
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -912,10 +917,10 @@ writeFileSync("child-pid.json", JSON.stringify(child.pid));
   if (process.platform === "win32") copyFileSync(process.execPath, node);
   else symlinkSync(process.execPath, node);
   const executable = process.platform === "win32" ? `"${node}"` : `'${node.replaceAll("'", "'\\''")}'`;
-  const result = await captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", {
+  const result = await captureGate(fixture.dir, {
     compiler: { executable: process.execPath, args: [join(NODE_MODULES_BIN, "../typescript/bin/tsc")] },
     statementRunner: { executable, args: [], shell: true },
-  })));
+  });
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /thresholds met/u);
   const childPid = JSON.parse(readFileSync(join(fixture.dir, "child-pid.json"), "utf8")) as number;

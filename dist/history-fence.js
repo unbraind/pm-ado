@@ -1,3 +1,4 @@
+import { locateNativeItem } from "./native-item.js";
 import { randomUUID } from "node:crypto";
 /** Validate portable witnesses, including a legacy tracker with no native history yet. */
 export function isNativeHead(value) {
@@ -50,8 +51,7 @@ export class NativeWriteFence {
     }
     /** Read authoritative normalized fields through settings-aware SDK location. */
     async document(id) {
-        const settings = await this.sdk.readSettings(this.pmRoot);
-        const located = await this.sdk.locateItem(this.pmRoot, id, settings.id_prefix, settings.item_format, this.sdk.resolveItemTypeRegistry(settings, this.sdk.getActiveExtensionRegistrations()).type_to_folder);
+        const { settings, located } = await locateNativeItem(this.sdk, this.pmRoot, id);
         if (located === null)
             throw new NativeHistoryConflict(id, { item: { base: "present", current: null } });
         return (await this.sdk.readLocatedItem(located, { schema: settings.schema })).document;

@@ -1,3 +1,4 @@
+import { previewTransport } from "./preview-transport.ts";
 /** Read-only delivery evidence at the Azure work-item revisions observed in one batch. */
 import type { PmClient } from "@unbrained/pm-cli/sdk";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
@@ -175,11 +176,6 @@ export async function observeArtifactPlan(pm: Pick<PmClient, "listAllComplete">,
   }
 }
 
-/** One timeout-bound request to the configured Work Items endpoint. */
-async function artifactTransport(method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>) {
-  const response = await fetch(url, { method, body, headers, redirect: "error", signal: AbortSignal.timeout(30_000) });
-  return { status: response.status, body: await response.text() };
-}
 
 /** Run the preview through the host SDK and let the host render JSON or TOON. */
 export async function runArtifactCommand(ctx: CommandHandlerContext) {
@@ -187,7 +183,7 @@ export async function runArtifactCommand(ctx: CommandHandlerContext) {
     const config = readConfig(process.env);
     const ids = ctx.options.items;
     if (!config || !ctx.sdk?.client || typeof ids !== "string") throw new ArtifactRefusal("configuration");
-    return await observeArtifactPlan(ctx.sdk.client, config, artifactTransport, ids.split(",").map((id) => id.trim()));
+    return await observeArtifactPlan(ctx.sdk.client, config, previewTransport, ids.split(",").map((id) => id.trim()));
   } catch (error) {
     const refusal = error as ArtifactRefusal;
     process.exitCode = refusal.exitCode;

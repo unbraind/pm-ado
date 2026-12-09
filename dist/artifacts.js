@@ -1,3 +1,4 @@
+import { previewTransport } from "./preview-transport.js";
 import { AdoClient, EXIT_CODE, readConfig } from "./index.js";
 import { normalizeScopeValue, sameScope } from "./normalization.js";
 /** Maximum selected items and distinct links returned for each item. */
@@ -136,11 +137,6 @@ export async function observeArtifactPlan(pm, config, request, ids) {
         throw new ArtifactRefusal("read_failure");
     }
 }
-/** One timeout-bound request to the configured Work Items endpoint. */
-async function artifactTransport(method, url, body, headers) {
-    const response = await fetch(url, { method, body, headers, redirect: "error", signal: AbortSignal.timeout(30_000) });
-    return { status: response.status, body: await response.text() };
-}
 /** Run the preview through the host SDK and let the host render JSON or TOON. */
 export async function runArtifactCommand(ctx) {
     try {
@@ -148,7 +144,7 @@ export async function runArtifactCommand(ctx) {
         const ids = ctx.options.items;
         if (!config || !ctx.sdk?.client || typeof ids !== "string")
             throw new ArtifactRefusal("configuration");
-        return await observeArtifactPlan(ctx.sdk.client, config, artifactTransport, ids.split(",").map((id) => id.trim()));
+        return await observeArtifactPlan(ctx.sdk.client, config, previewTransport, ids.split(",").map((id) => id.trim()));
     }
     catch (error) {
         const refusal = error;

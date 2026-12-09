@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { report, verify } from "pm-ops/attestation";
 import { inspectReleaseCaller, isPmOpsOffline } from "pm-ops/release-caller";
 import { parse } from "yaml";
-import { approvedReleaseRefs, caller, callerSource, releaseCallerPolicy } from "../helpers/release-caller.ts";
+import { assertReleaseCallerPermissions, approvedReleaseRefs, caller, callerSource, releaseCallerPolicy } from "../helpers/release-caller.ts";
 import { workflowGlobalNpmInstalls } from "../global-npm-guard.ts";
 import { fetchPinnedWorkflowSource } from "../helpers/pinned-workflow-source.ts";
 
@@ -364,10 +364,7 @@ test("the canonical workflow keeps npm installations local to each job", async (
 });
 
 test('publishing uses a recent npm, OIDC permission and provenance without token environments', async () => {
-  assert.deepEqual(caller.permissions, {});
-  assert.deepEqual(caller.jobs.release.permissions, {
-    contents: 'write', 'pull-requests': 'write', actions: 'write', checks: 'read', 'id-token': 'write', issues: 'write',
-  });
+  assertReleaseCallerPermissions();
   const { jobs } = await canonicalRelease();
   assert.equal(jobs.release.permissions['id-token'], 'write');
   const bootstrap = executable(releaseStep(jobs.release, 'Use an npm that supports trusted publishing').run);

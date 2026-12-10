@@ -1,0 +1,25 @@
+id: pm-ado-shared-changelog-date
+title: Use pm-ops' shared changelog date verifier export
+description: Adopt the shared pm-ops verifier so re-prepared releases accept the pinned --date-fallback day written by the reusable Daily Release workflow.
+type: Chore
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-ops#415"
+created_at: "2026-12-10T11:37:00.862Z"
+updated_at: "2026-12-10T11:39:11.396Z"
+author: codex-agent
+comments[3]{created_at,author,text}:
+  "2026-12-10T11:37:08.769Z",codex-agent,"Plan: apply the merged pm-context pilot, pin pm-ops 2026.12.10, and test the re-exports, real checkout, and every version-dated generator hook rewritten as in Daily Release. Keep the npm command, workflow and coverage thresholds unchanged."
+  "2026-12-10T11:37:58.554Z",codex-agent,"Revert proof: restoring only the vendored verifier from origin/main made the focused pinned-hook test exit 1. The generator probes succeeded, but these rewritten hooks reported a version input without --date-from-version: changelog changelog:full changelog:check release:notes. The shared launcher passes the same fixture."
+  "2026-12-10T11:39:06.747Z",codex-agent,"Local gates passed on Node 26: npm run verify:release-changelog-date, three focused launcher tests including the linked pm test, npm run typecheck, and npm run lint. Only pm-ops changed in the lockfile. Full suites and coverage are left to CI."
+files[4]{path,scope}:
+  package-lock.json,project
+  package.json,project
+  scripts/verify-release-changelog-date.ts,project
+  test/verify-release-changelog-date.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-10T11:38:22.202Z",local_mutation,chore/adopt-pm-ops-changelog-date-export
+docs[2]{path,scope}:
+  CHANGELOG.md,project
+  README.md,project
+body: ""

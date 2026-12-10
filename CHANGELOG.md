@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.10 - 2026-12-10
+
+### Dependencies
+
+- Bump @unbrained/pm-cli ([#171](https://github.com/unbraind/pm-ado/pull/171))
+
 ## 2026.12.9 - 2026-12-09
 
 ### Dependencies

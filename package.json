@@ -68,7 +68,7 @@
     "istanbul-lib-instrument": "6.0.3",
     "jscpd": "5.4.3",
     "pm-changelog": "2026.12.5",
-    "pm-ops": "2026.12.6",
+    "pm-ops": "2026.12.10",
     "typescript": "7.0.2",
     "yaml": "2.9.1"
   },

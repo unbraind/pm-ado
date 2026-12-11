@@ -65,7 +65,11 @@ async function assertPinnedFixture(t: TestContext, pinned: Record<string, string
   symlinkSync(join(root, "node_modules"), join(fixture, "node_modules"), "junction");
 
   // verify spawns git itself, so cleaning only the fixture setup is not enough.
-  const inherited = Object.entries(process.env).filter(([key]) => /^(?:GIT|PM)_/i.test(key));
+  // The coverage gate's statement pass preloads a counter module through NODE_OPTIONS in every child process and
+  // that module reads PM_ADO_STATEMENT_*. Removing those would make each spawned generator exit at startup.
+  const inherited = Object.entries(process.env).filter(
+    ([key]) => /^(?:GIT|PM)_/i.test(key) && !/^PM_ADO_STATEMENT_/i.test(key),
+  );
   const isolated = {
     GIT_CONFIG_GLOBAL: devNull,
     GIT_CONFIG_NOSYSTEM: "1",

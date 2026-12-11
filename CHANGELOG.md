@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Keep the coverage gate's statement-counter environment in pinned changelog hook tests ([pm-ado-zrac](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-zrac.toon))
+
 ## 2026.12.11 - 2026-12-11
 
 ### Other

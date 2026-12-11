@@ -2,20 +2,24 @@ id: pm-ado-zrac
 title: Keep the coverage gate's statement-counter environment in pinned changelog hook tests
 description: "Daily Release prepare fails in npm run coverage: assertPinnedFixture deletes every GIT_/PM_ variable, including PM_ADO_STATEMENT_SOURCES/REPORT_DIR, which the statement pass's NODE_OPTIONS preload reads in each child process, so the spawned pm-changelog throws at startup. See GitHub issue #176."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[3]: coverage,release,tests
 created_at: "2026-12-11T14:53:04.307Z"
-updated_at: "2026-12-11T14:53:34.106Z"
-assignee: claude-hub
-claim_principal: claude-hub
+updated_at: "2026-12-11T17:49:55.970Z"
+closed_at: "2026-12-11T17:49:55.900Z"
+completed_at: "2026-12-11T17:49:55.900Z"
 author: claude-hub
+resolution: Implemented and merged in #177 (41051ad).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #177 as 41051ad; checks successful at head 00033a1: CodeQL, codeql, quick-release-windows, test (22), test (26)."
 comments[1]{created_at,author,text}:
   "2026-12-11T14:53:34.104Z",claude-hub,"Reproduced: with a NODE_OPTIONS --import preload that reads PM_ADO_STATEMENT_SOURCES (as the coverage gate's statement pass does), both pinned-hook tests fail on main; without it they pass. With the fix the file passes 5/5 both ways. Full npm run coverage run pending."
 files[1]{path,scope,note}:
   test/verify-release-changelog-date.test.ts,project,fixture isolation keeps PM_ADO_STATEMENT_*
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test test/verify-release-changelog-date.test.ts,project,claude-hub,"2026-12-11T14:53:30.222Z",local_mutation,fix/pinned-hook-test-keeps-coverage-env
+close_reason: "Delivered by #177 \"Keep the coverage gate's statement-counter environment in pinned changelog hook tests (fixes #176)\" (merged as 41051ad). Checks successful at the PR head 00033a1: CodeQL, codeql, quick-release-windows, test (22), test (26)."
 github_number: 176
 github_url: "https://github.com/unbraind/pm-ado/issues/176"
 body: ""

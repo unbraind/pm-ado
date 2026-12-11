@@ -2,20 +2,32 @@ id: pm-ado-zrac
 title: Keep the coverage gate's statement-counter environment in pinned changelog hook tests
 description: "Daily Release prepare fails in npm run coverage: assertPinnedFixture deletes every GIT_/PM_ variable, including PM_ADO_STATEMENT_SOURCES/REPORT_DIR, which the statement pass's NODE_OPTIONS preload reads in each child process, so the spawned pm-changelog throws at startup. See GitHub issue #176."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
-tags[3]: coverage,release,tests
+tags[4]: coverage,"gh:unbraind/pm-ado#176",release,tests
 created_at: "2026-12-11T14:53:04.307Z"
-updated_at: "2026-12-11T14:53:34.106Z"
+updated_at: "2026-12-11T16:27:56.866Z"
+closed_at: "2026-12-11T16:04:30Z"
+completed_at: "2026-12-11T16:04:30Z"
 assignee: claude-hub
 claim_principal: claude-hub
 author: claude-hub
-comments[1]{created_at,author,text}:
+comments[3]{created_at,author,text}:
+  "2026-12-11T14:53:16Z","coderabbitai[bot]","<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated issue plan by CodeRabbit -->\n<details>\n<summary>🔗 Related PRs</summary>\n<dl>\n<dd>\n<br>\n\nunbraind/pm-ado#172 - Use pm-ops' shared changelog date verifier instead of the vendored copy [merged]\n</dd>\n</dl>\n</details>\n\n---\n<details>\n<summary>📝 Issue Planner</summary>\n<dl>\n<dd>\n<br>\n\n<sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n\n- [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n</dd>\n</dl>\n</details>\n\n\n---\n<details>\n<summary> 🧪 Issue enrichment is currently in open beta.</summary>\n<dl>\n<dd>\n<br>\n\n\nYou can configure auto-planning by selecting labels in the issue_enrichment configuration.\n\nTo disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n```yaml\nissue_enrichment:\n  auto_enrich:\n    enabled: false\n```\n</dd>\n</dl>\n</details>\n\n💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n<!-- pm-github:comment:7624309199 -->"
   "2026-12-11T14:53:34.104Z",claude-hub,"Reproduced: with a NODE_OPTIONS --import preload that reads PM_ADO_STATEMENT_SOURCES (as the coverage gate's statement pass does), both pinned-hook tests fail on main; without it they pass. With the fix the file passes 5/5 both ways. Full npm run coverage run pending."
+  "2026-12-11T15:35:45Z",unbraind,"Independent controlled check on exact main `764fa0302428f0de4fc48bf0dbbe179fe51762d1`, Node 24.22.3, frozen `npm ci --ignore-scripts`: both pinned-hook tests passed normally (2/2) and failed (0/2) with the actual preload extracted from this revision's `scripts/coverage-gate.ts`, using an empty local source map. With the same preload active, changing only the disposable fixture's environment filter to preserve `PM_ADO_STATEMENT_SOURCES` and `PM_ADO_STATEMENT_REPORT_DIR` restored 2/2; all other existing Git/PM environment isolation stayed in place. This matches the failing prepare job. It is a focused causal check, not a full coverage pass; no repository files or pins were changed.\n\n<!-- pm-github:comment:7625619405 -->"
 files[1]{path,scope,note}:
   test/verify-release-changelog-date.test.ts,project,fixture isolation keeps PM_ADO_STATEMENT_*
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test test/verify-release-changelog-date.test.ts,project,claude-hub,"2026-12-11T14:53:30.222Z",local_mutation,fix/pinned-hook-test-keeps-coverage-env
+github_close_reason: "Closed on GitHub as completed on 2026-12-11T16:04:30Z; closing commit https://github.com/unbraind/pm-ado/commit/41051ad9f5debaad3ba38a84031f5608dc60a510"
+github_closed_at: "2026-12-11T16:04:30Z"
+github_created_at: "2026-12-11T14:52:51Z"
+github_link_only: false
 github_number: 176
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-11T16:04:30Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/176"
 body: ""

@@ -2,11 +2,13 @@ id: pm-ado-vj0q
 title: Audit linked Node test selectors and verify relation recovery
 description: ""
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-ado#95"
 created_at: "2026-11-29T14:28:49.956Z"
-updated_at: "2026-11-29T16:59:46.028Z"
+updated_at: "2026-12-11T16:27:54.257Z"
+closed_at: "2026-11-29T17:36:29Z"
+completed_at: "2026-11-29T17:36:29Z"
 author: codex-agent
 acceptance_criteria: Audit every current selector link and public command with a strict shell-word grammar. Verify CRLF history and changed-parent recovery with revert-sensitive tests.
 comments[9]{created_at,author,text}:
@@ -34,5 +36,14 @@ tests[3]{command,scope,timeout_seconds,pm_context_mode,workspace_context_mode,pr
 docs[2]{path,scope}:
   docs/node26-ci-timeout.md,project
   docs/typed-relations.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-11-29T17:36:29Z; closing PR https://github.com/unbraind/pm-ado/pull/147 (\"Audit linked tests with strict shell words and verify recovery\")"
+github_closed_at: "2026-11-29T17:36:29Z"
+github_created_at: "2026-11-09T07:42:50Z"
+github_link_only: false
+github_number: 95
+github_release: v2026.11.29
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-11-29T17:36:29Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/95"
 body: ""

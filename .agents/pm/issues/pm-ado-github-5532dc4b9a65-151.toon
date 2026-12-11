@@ -1,13 +1,16 @@
 id: pm-ado-github-5532dc4b9a65-151
 title: Make coverage and packed-install diagnostic test links portable
-description: "GH issue #151: https://github.com/unbraind/pm-ado/issues/151 · author @unbraind · created 2026-11-30T22:09:02Z · updated 2026-11-30T22:09:02Z"
+description: "GH issue #151: https://github.com/unbraind/pm-ado/issues/151 · author @unbraind · state reason completed · created 2026-11-30T22:09:02Z · updated 2026-12-08T12:24:16Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#151","github_author:unbraind"
 created_at: "2026-11-30T22:09:02Z"
-updated_at: "2026-12-08T11:46:40.401Z"
+updated_at: "2026-12-11T16:27:55.328Z"
+closed_at: "2026-12-08T12:24:16Z"
+completed_at: "2026-12-08T12:24:16Z"
 author: pm-github
+release: v2026.12.08
 comments[6]{created_at,author,text}:
   "2026-12-08T10:32:04.859Z",codex-sol,"Plan: audit executable links across the complete tracker, use the pinned host metadata where supported, and add a focused default-shell regression to the existing Windows job. Preserve command selections, timeout boundaries, and original history."
   "2026-12-08T10:36:49.451Z",codex-sol,"Class audit: eight live links on five items used POSIX shell commands. Stored metadata carries quick depth and clears NODE_OPTIONS for coverage. The Node watchdog retains the packed 1200-second test phase inside the 1260-second PM limit and the toolchain link’s 900-second deadline with its Unix grace. Historical release links retain isolated Git and home settings through the same launcher; Linux-specific CPU pinning is no longer part of those commands."
@@ -28,14 +31,15 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test --test-concurrency=2 test/linked-test-portability.test.ts,project,120,codex-sol,"2026-12-08T10:39:03.402Z",local_mutation,fix/portable-test-links-151
 docs[1]{path,scope}:
   docs/ci-tiers.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-08T12:24:16Z; closing PR https://github.com/unbraind/pm-ado/pull/163 (\"Make linked diagnostic commands portable on Windows\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-08T12:24:16Z; closing PR https://github.com/unbraind/pm-ado/pull/163 (\"Make linked diagnostic commands portable on Windows\")"
+github_closed_at: "2026-12-08T12:24:16Z"
 github_created_at: "2026-11-30T22:09:02Z"
 github_link_only: false
 github_number: 151
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-11-30T22:09:02Z"
+github_release: v2026.12.08
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-08T12:24:16Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/151"
 body: "## Why\n\nThe Windows npm shell failure in #146 also affects two live PM test links in separate diagnostics. A POSIX shell strips the leading environment assignment and runs the command. The default Windows shell tries to resolve the assignment as an executable.\n\n## Affected links\n\n- `.agents/pm/features/pm-ado-artifact-evidence.toon` uses `PM_TEST_DEPTH=quick env -u NODE_OPTIONS npm run coverage` for the coverage diagnostic.\n- `.agents/pm/issues/pm-ado-packed-timeout.toon` uses `PM_TEST_DEPTH=quick` before a `timeout` command in the packed-install diagnostic.\n\n## Acceptance\n\nUse linked-test environment metadata or a portable launcher for both commands. Preserve quick depth, the intentional clearing of `NODE_OPTIONS` in the coverage diagnostic, the packed diagnostic timeout, and the existing test selections and thresholds. Replace the live links through the pinned PM CLI so the original receipts remain in append-only history. Probe the environment and exit status under POSIX and cmd.exe without running the full release gate."

@@ -2,11 +2,13 @@ id: pm-ado-quality-gates-165
 title: Adopt the canonical fleet ESLint and duplication gates
 description: "Wire the canonical pm-ops lint and duplication gates into package and CI scripts, resolve existing findings without changing CLI behavior, and verify unchanged test and coverage thresholds."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-ado#165"
 created_at: "2026-12-09T05:43:36.147Z"
-updated_at: "2026-12-09T06:50:43.592Z"
+updated_at: "2026-12-11T16:27:55.661Z"
+closed_at: "2026-12-09T07:24:35Z"
+completed_at: "2026-12-09T07:24:35Z"
 author: codex-sol
 acceptance_criteria: Both canonical gates report zero findings and run in quick CI and release validation.
 comments[7]{created_at,author,text}:
@@ -116,6 +118,14 @@ tests[9]:
       source_ref: quality/lint-duplication-gates-165
 docs[1]{path,scope}:
   README.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-12-09T07:24:35Z; closing PR https://github.com/unbraind/pm-ado/pull/166 (\"Adopt canonical fleet ESLint and duplication gates\")"
+github_closed_at: "2026-12-09T07:24:35Z"
+github_created_at: "2026-12-09T04:54:02Z"
+github_link_only: false
 github_number: 165
+github_release: v2026.12.09
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-09T07:24:35Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/165"
 body: ""

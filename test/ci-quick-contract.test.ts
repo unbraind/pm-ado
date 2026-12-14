@@ -7,7 +7,7 @@ import { caller } from "./helpers/release-caller.ts";
 
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
   scripts: Record<string, string>;
-  coverageGate: { thresholds: Record<string, number> };
+  coverageGate: { tests: string[]; thresholds: Record<string, number>; stressTests: { file: string; name: string }[] };
 };
 
 /** Expand package script calls so adding coverage through an alias cannot evade the hosted contract. */
@@ -46,7 +46,7 @@ test("hosted Node 26 runs the package test suite once without either coverage pa
 });
 
 test("CI Deep uses full model depth and Daily Release runs quick-depth npm and Bun coverage", () => {
-  assert.ok(commands("release:check").some((command) => command.includes("scripts/coverage-gate.ts")));
+  assert.deepEqual(commands("release:check").filter((command) => command.includes("scripts/coverage-gate.ts")), ["node scripts/coverage-gate.ts"]);
   assert.deepEqual(manifest.coverageGate.thresholds, { statements: 100, lines: 100, branches: 100, functions: 100 });
   assert.equal(manifest.scripts.prepublishOnly, "npm run release:check");
   const deep = parse(readFileSync(new URL("../.github/workflows/ci-deep.yml", import.meta.url), "utf8"));
@@ -56,6 +56,27 @@ test("CI Deep uses full model depth and Daily Release runs quick-depth npm and B
   }
   assert.equal(caller.jobs.release.with["verify-script"], "release:check:quick");
   assert.equal(manifest.scripts["release:check:quick"], "node scripts/quick-release-check.ts");
+});
+
+test("the four Deep matrix legs shard both full seed corpora without changing their limits", () => {
+  const deep = parse(readFileSync(new URL("../.github/workflows/ci-deep.yml", import.meta.url), "utf8"));
+  assert.deepEqual(deep.jobs.deep.strategy.matrix, { "node-version": [22, 26], "package-manager": ["npm", "bun"] });
+  assert.equal(deep.jobs.deep["timeout-minutes"], 120);
+  assert.match(deep.jobs.deep["runs-on"], /PM_LOCAL_DEEP != 'off'.*'ubuntu-latest'/u);
+  assert.deepEqual(manifest.coverageGate.tests, ["test/*.test.ts"]);
+
+  const sync = readFileSync(new URL("./sync.test.ts", import.meta.url), "utf8");
+  const names = [
+    "round-3 model: 512 two-sided sequences preserve edits and witness every base advance",
+    "500 seeded import/export/sync sequences preserve every owned field, relationships and older replay refusals",
+  ];
+  assert.deepEqual(manifest.coverageGate.stressTests, names.map((name) => ({ file: "test/sync.test.ts", name })));
+  for (const [index, count] of [512, 500].entries()) {
+    const declaration = `test(${JSON.stringify(names[index])},`;
+    assert.equal(sync.split(declaration).length, 2, `one declaration for the ${count}-sequence case`);
+    const body = sync.split(declaration)[1].split("\ntest(")[0];
+    assert.ok(body.includes(`sequence < testDepth(${count})`), `retain all ${count} iterations at full depth`);
+  }
 });
 
 test("release attestation explicitly runs the live workflow-source contracts", () => {

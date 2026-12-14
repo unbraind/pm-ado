@@ -1,6 +1,12 @@
 # Node 26 hosted timeout: repeated coverage passes
 
-The 30-minute cancellations are a workload-routing defect, not evidence of a hanging Node 26 handle. The hosted workflow names the step a quick gate but calls `release:check`, whose `coverage` script runs every test twice: first with V8 coverage, then with independent Istanbul statement instrumentation. Both cancelled logs continue reporting completed tests in the second pass. Node 22 calls `npm test` once without coverage. Comparing these legs as equal work is misleading.
+In the runs described below, the hosted workflow named the step a quick gate
+but called `release:check`. At the time its coverage script ran every test twice,
+first with V8 coverage, then with independent Istanbul statement instrumentation.
+Both cancelled logs continued reporting completed tests in the second pass.
+Node 22 called `npm test` once without coverage. The logs show the effect of
+different workloads on the 30-minute jobs. The current Deep gate runs the two
+seeded stress cases once per matrix leg. [Current measurement and enforcement](statement-coverage.md).
 
 ## Hosted evidence
 

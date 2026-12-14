@@ -766,6 +766,58 @@ test("statement threshold rejects an unexecuted statement on a covered line", as
   assert.equal((await runGate(fixture.dir)).code, 0, "executing the missing statement must satisfy 100%");
 });
 
+test("coverage gate runs each stress test once in its own V8 shard and keeps both reports", async (t) => {
+  const fixture = createFixture("cg-stress-once-");
+  t.after(fixture.cleanup);
+  writeSource(fixture.dir, "src", "export function value(flag: boolean) { if (flag) { return 42; } return 7; }\n");
+  mkdirSync(join(fixture.dir, "test"));
+  writeFileSync(join(fixture.dir, testPath("src")), [
+    'import assert from "node:assert/strict";',
+    'import { appendFileSync } from "node:fs";',
+    'import test from "node:test";',
+    'import { value } from "../src.ts";',
+    'test("coverage exercise", () => {',
+    '  appendFileSync("executions.log", `exercise ${process.pid}\\n`);',
+    '  assert.equal(value(true), 42);',
+    '  assert.equal(value(false), 7);',
+    '});',
+    'test("seeded stress corpus (512)", () => {',
+    '  assert.equal(process.env.PM_ADO_STRESS_TEST, "seeded stress corpus (512)");',
+    '  appendFileSync("executions.log", `stress ${process.pid}\\n`);',
+    '  assert.equal(value(false), 7);',
+    '});',
+  ].join("\n"));
+  const stressTest = { file: testPath("src"), name: "seeded stress corpus (512)" };
+  writeStandardGate(fixture.dir, { stressTests: [stressTest] });
+
+  const result = await runGate(fixture.dir);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /V8 stress shard 1 for seeded stress corpus \(512\)/u);
+  const runs = readFileSync(join(fixture.dir, "executions.log"), "utf8").trim().split("\n").sort();
+  assert.deepEqual(runs.map((run) => run.replace(/ \d+$/u, "")), ["exercise", "exercise", "stress"]);
+  assert.equal(new Set(runs.map((run) => run.split(" ").at(-1))).size, 3, "the stress case needs its own V8 worker");
+  const lcov = readFileSync(join(fixture.dir, "coverage", "lcov.info"), "utf8");
+  assert.match(lcov, /SF:.*src\.ts/u);
+  const statementDirectory = join(fixture.dir, "coverage", "statements");
+  assert.match(readFileSync(join(statementDirectory, "coverage-final.json"), "utf8"), /statementMap/u);
+  const summary = JSON.parse(readFileSync(join(statementDirectory, "summary.json"), "utf8"));
+  assert.deepEqual(summary.statements, { total: 3, covered: 3, skipped: 0, pct: 100 });
+
+  // Give an AST statement only to the stress test. Its native coverage must
+  // never stand in for the independent statement measurement.
+  const testFile = join(fixture.dir, testPath("src"));
+  writeFileSync(testFile, readFileSync(testFile, "utf8").replace("  assert.equal(value(false), 7);", ""));
+  const uncovered = await runGate(fixture.dir);
+  assert.equal(uncovered.code, 1);
+  assert.match(uncovered.stdout, /statements 2\/3/u);
+  assert.match(uncovered.stderr, /statement coverage is below the 100% threshold/u);
+
+  writeStandardGate(fixture.dir, { stressTests: [{ ...stressTest, name: "missing stress case" }] });
+  const missing = await runGate(fixture.dir);
+  assert.equal(missing.code, 1, "an unmatched shard selector must fail the V8 suite");
+  assert.doesNotMatch(missing.stdout, /statements \d/u);
+});
+
 test("statement counters merge across real test workers", async (t) => {
   const fixture = createFixture("cg-statement-workers-");
   t.after(fixture.cleanup);

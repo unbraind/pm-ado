@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Adopt the canonical fleet ESLint and duplication gates ([pm-ado-quality-gates-165](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-quality-gates-165.toon))
+- Adapt the empty-release fixture to pm-changelog's pending-only check contract ([pm-ado-github-5532dc4b9a65-154](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-154.toon))
+- Make coverage and packed-install diagnostic test links portable ([pm-ado-github-5532dc4b9a65-151](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-151.toon))
+- Quick-depth release verifier uses a POSIX-only environment assignment in npm scripts ([pm-ado-github-5532dc4b9a65-146](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-146.toon))
+- Use canonical command registration for strict extension health ([pm-ado-github-5532dc4b9a65-137](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-137.toon))
+- Published pm-ado 2026.11.25 registers legacy handler aliases that fail strict PM CLI verification ([pm-ado-github-5532dc4b9a65-136](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-136.toon))
+- Audit linked Node test selectors and verify relation recovery ([pm-ado-vj0q](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-vj0q.toon))
+- Closeout records gap-reporting PR \#16 as statement-enforcement delivery instead of \#19 ([pm-ado-github-5532dc4b9a65-33](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-33.toon))
+
+### Closed
+
+- Closed: Daily gated issue sync is failing ([pm-ado-github-5532dc4b9a65-141](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-141.toon))
+- Closed: PR97 SDK update fails typecheck: update-shaped pmFields result passed to create ([pm-ado-github-5532dc4b9a65-98](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-98.toon))
+- Closed: Changelog check adds an empty Unreleased section and blocks otherwise passing PR gates ([pm-ado-github-5532dc4b9a65-90](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-90.toon))
+- Closed: Release timeout asks for workflow approval after automatic approval succeeded ([pm-ado-github-5532dc4b9a65-84](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-84.toon))
+- Closed: PR46 native-claim fixture fails build:test: GetItemProjection passed to ItemMetadata helper ([pm-ado-github-5532dc4b9a65-67](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-67.toon))
+- Closed: PR46 history-fence revision fails terminal reconciliation and seeded assignee-preservation gates ([pm-ado-github-5532dc4b9a65-60](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-60.toon))
+- Closed: PR46 passes712 tests but fails unchanged branch-coverage gate at99.36% ([pm-ado-github-5532dc4b9a65-59](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-59.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group across 1 directory with 3 updates ([#182](https://github.com/unbraind/pm-ado/pull/182))
+- Bump @types/node ([#183](https://github.com/unbraind/pm-ado/pull/183))
+
 ## 2026.12.12 - 2026-12-12
 
 ### Fixed

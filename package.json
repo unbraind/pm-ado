@@ -147,6 +147,16 @@
     "tests": [
       "test/*.test.ts"
     ],
+    "stressTests": [
+      {
+        "file": "test/sync.test.ts",
+        "name": "round-3 model: 512 two-sided sequences preserve edits and witness every base advance"
+      },
+      {
+        "file": "test/sync.test.ts",
+        "name": "500 seeded import/export/sync sequences preserve every owned field, relationships and older replay refusals"
+      }
+    ],
     "thresholds": {
       "statements": 100,
       "lines": 100,

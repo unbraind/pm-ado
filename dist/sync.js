@@ -276,8 +276,8 @@ function revisionConflict(entry, error, config, identities, states, normalizatio
             .map((key) => [key, { local: local[key], remote: remote[key] ?? null }])) };
 }
 /** Execute the real REST transport; failures are converted to stable command receipts. */
-export async function transport(method, url, body, headers) {
-    const response = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(30_000) });
+export async function transport(method, url, body, headers, signal = AbortSignal.timeout(30_000)) {
+    const response = await fetch(url, { method, headers, body, signal });
     return { status: response.status, body: await response.text() };
 }
 /** Build and apply one command plan using only the host-bound SDK client. */
@@ -309,14 +309,14 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
         if (mode === "export" && ["wiql", "area-path", "iteration-path"].some((name) => option(ctx.options, name) !== undefined)) {
             throw new CommandError("WIQL, area and iteration filters apply to import/sync only");
         }
-        const client = new AdoClient(config, async (method, url, body, headers) => {
+        const client = new AdoClient(config, async (method, url, body, headers, signal) => {
             const operation = `${method} ${new URL(url).pathname}`;
             // Create dispatch has its own observer, after the intent is durable.
             const create = method === "POST" && url.includes("/workitems/$");
             if (!create)
                 await observer?.({ boundary: "remote", phase: "before", operation });
             try {
-                return await transport(method, url, body, headers);
+                return await transport(method, url, body, headers, signal);
             }
             finally {
                 if (!create)
@@ -596,6 +596,7 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
             if (remote.rev < minimum)
                 throw new CommandError("Azure returned an older revision than durable local recovery; re-read both trackers", EXIT_CODE.conflict);
             const base = storedBase;
+            entry.base = base;
             const effect = effects.get(local.id);
             const relationEffect = fieldEffect("relations", readBaseRevisions(base), effect ?? []);
             // A proven PATCH authorizes only the graph it actually accepted, never a later local edit.
@@ -679,6 +680,11 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
             for (const entry of entries)
                 if (entry.local !== undefined)
                     await writes.assertCurrent(entry.local.id);
+        if (!dryRun)
+            for (const { local, remote, base } of entries) {
+                if (local !== undefined && remote !== undefined)
+                    await outbox.settlePatches(local.id, remote.id, base);
+            }
         if (conflicts.length)
             return conflictResult();
         const pulled = entries.filter((entry) => entry.pullRelations && entry.remote !== undefined && (mode === "sync" || entry.local !== undefined)).map((entry) => entry.remote);
@@ -825,6 +831,7 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
                         if (revision !== undefined)
                             localPlans.delete(local.id);
                     } });
+                await outbox.settlePatches(local.id, remote.id, agreement.base);
                 if (agreement.differences.length)
                     conflicts.push({ pm_id: local.id, ado_id: remote.id,
                         stored_rev: local.ado_rev, remote_rev: agreement.remote.revision,

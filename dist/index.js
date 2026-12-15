@@ -649,16 +649,17 @@ export class AdoClient {
      * @param body - The value to send as JSON, or `undefined`.
      * @param contentType - The body media type; Azure DevOps requires
      *   `application/json-patch+json` for work item updates.
+     * @param signal - Optional request deadline.
      * @returns The decoded response body.
      * @throws {CommandError} When the service reports a failure, or a revision
      *   assertion was rejected, or the body is not decodable JSON.
      */
-    async request(method, path, body, contentType = "application/json") {
+    async request(method, path, body, contentType = "application/json", signal) {
         const url = `${this.#config.orgUrl}/${encodeURIComponent(this.#config.project)}${path}`;
-        return this.#requestAt(method, url, body, contentType);
+        return this.#requestAt(method, url, body, contentType, signal);
     }
     /** Send a decoded REST request to a project or organization endpoint. */
-    async #requestAt(method, url, body, contentType = "application/json") {
+    async #requestAt(method, url, body, contentType = "application/json", signal) {
         // The invariant lives here rather than at one call site, so it guards EVERY
         // patch this client will ever send. A patch document that does not open
         // with a revision assertion is an unchecked write, and an unchecked write
@@ -671,7 +672,7 @@ export class AdoClient {
         const headers = { Accept: "application/json", Authorization: this.#auth };
         if (payload !== undefined)
             headers["Content-Type"] = contentType;
-        const response = await this.#transport(method, url, payload, headers);
+        const response = await this.#transport(method, url, payload, headers, signal);
         if (response.status === 412 && method === "PATCH") {
             // Azure DevOps answers a failed `test` operation with a precondition
             // failure. That is the revision race, and it is the one remote failure a

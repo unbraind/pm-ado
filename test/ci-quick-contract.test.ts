@@ -74,6 +74,12 @@ test("the hosted selector omits only the measured stress families and ordinary n
   assert.deepEqual(Array.from(result.stdout.matchAll(/^# executed (\d+)$/gmu), ([, index]) => Number(index)), [6, 7]);
 });
 
+test("CI tiers show quick tests and no coverage on ordinary PRs", () => {
+  const docs = readFileSync(new URL("../docs/ci-tiers.md", import.meta.url), "utf8");
+  assert.match(docs, /^\| Tests \/ property sequences \| quick \| quick \|/mu);
+  assert.match(docs, /^\| Coverage .* \| — \| — \|/mu);
+});
+
 test("CI Deep uses full model depth and Daily Release runs quick-depth npm and Bun coverage", () => {
   assert.deepEqual(commands("release:check").filter((command) => command.includes("scripts/coverage-gate.ts")), ["node scripts/coverage-gate.ts"]);
   assert.deepEqual(manifest.coverageGate.thresholds, { statements: 100, lines: 100, branches: 100, functions: 100 });

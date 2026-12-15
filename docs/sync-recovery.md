@@ -112,11 +112,13 @@ PATCH intents cover scalar, relation and generated history-comment effects.
 Every PATCH asserts the observed `/rev` and stamps `System.History` with its key.
 Exact replay cannot append the same link/comment twice: either the old revision
 still matches, or the adapter reads the expected resulting revision and proves
-its operation marker. It returns that proven historical snapshot rather than
-adopting a later writer's current document. Historical reads request expanded
-relations. Before three-way planning, recovery reads pending PATCHes' proven historical
-results in revision order and selects the latest evidence independently for each
-key actually sent. Scalar proof uses the original local projection. Relation
+its operation marker. Replay returns the original PATCH response when it was
+recorded and uses the proven historical snapshot when the response was lost.
+Historical reads request expanded relations. Before three-way planning,
+recovery reads historical results in
+revision order for pending PATCHes that still need proof for a written key. It
+selects the latest evidence independently for each key actually sent. Scalar
+proof uses the original local projection. Relation
 proof also requires journaled relation operations and an unchanged accepted
 local graph. Independent read-back agreement establishes the common base for
 other fields and relations. This also handles repeated local conflicts across
@@ -128,11 +130,13 @@ beyond its accepted revision for **every** scalar it wrote and, for relation
 operations, the complete mapped relation set. Per-key agreement can settle
 the PATCH while disagreement on another key prevents full revision
 acknowledgment. The archive is written atomically under the same intent
-lease before the active name is removed. If interrupted between those steps,
-the next applying command validates the archived copy and completes the removal.
+lease before the active name is removed. A later applying command validates the
+archived copy and completes removal once the item reaches settlement and the
+intent lease is available.
 Exact retries find the original response by its stable key, including after
-restart. Prepared or ambiguous requests without acceptance and partially
-witnessed requests keep their active records.
+restart. If archival needs a different historical snapshot as proof, it keeps
+that proof beside the replay response. Prepared or ambiguous requests without
+acceptance and partially witnessed requests keep their active records.
 
 Each applying command migrates up to 32 eligible legacy PATCH records across
 all selected items within a 750 ms migration allowance. The command checks
@@ -143,7 +147,10 @@ without waiting for a peer. Deferred records remain active for the next command.
 An expired proof request leaves its record active. Other proof failures return
 a command error and preserve the intent for retry.
 New PATCHes use their normal settlement path. Planning enumerates the active
-journal as the backlog drains.
+journal as the backlog drains. When every written key has a durable witness
+newer than the PATCH's asserted revision, planning leaves any historical proof
+read to settlement, even if an unrelated key still holds back `ado_rev`. An
+explicit export of that unrelated edit still needs a current revision.
 A dry run reads that journal and leaves migration to applying commands.
 Its JSON and TOON receipts use the same planning path. Settlement bounds
 planning work as settled PATCHes accumulate. The archive retains the accepted
@@ -157,6 +164,9 @@ syncs. Pass `--archived` to seed already-migrated PATCHes when measuring
 steady-state commands. Pass `--migration` for first-apply timings at 1,000,
 2,500 and 5,000 settled PATCHes and the active and archived counts after
 one command.
+Pass `--paired` to compare first preview and first apply for the same PATCH
+counts and title witnesses with full agreement and with an unrelated description
+edit holding back `ado_rev`. Both timings include the count of historical GETs.
 
 Provider API references: [create](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/create?view=azure-devops-rest-7.1)
 and [revision lookup](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/revisions/get?view=azure-devops-rest-7.1).

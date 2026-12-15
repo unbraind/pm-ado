@@ -118,13 +118,14 @@ This repository is tracked with `pm` and gated by
 the same mandatory quality gates as the rest of the fleet: 100% independent Istanbul statement coverage and 100% measured Node V8
 lines, branches and functions, a 100% docstring gate, CodeQL, and a
 publish-attestation gate that refuses a release whose `npm publish` would run without
-`--provenance`. The coverage gate runs the suite twice: once with Node V8
-coverage, then with AST statement instrumentation across the same required source
-inventory. Missing or invalid statement counters fail even at a zero threshold;
-worker counters are merged and the configured threshold is compared without
-rounding. [Statement-coverage evidence](docs/statement-coverage.md) records the
-regression scenario, revert proof and measured four-source scope. These local
-checks do not establish live Azure integration or release approval.
+`--provenance`. The coverage gate runs the whole suite under Node V8 coverage.
+It gives each of the two seeded sync stress cases its own worker and runs each
+case once. A second pass collects independent AST statement coverage from the
+other tests over the same required source inventory. The gate rejects missing
+or invalid counters even at a zero threshold and compares merged counters
+without rounding. [Statement-coverage evidence](docs/statement-coverage.md)
+describes the reports and the regression cases. These local checks do not
+establish live Azure integration or release approval.
 
 Publishing to npm is **deliberately gated** behind `PM_RELEASE_APPROVED`, as it is for
 every new package in this fleet, until the repository is approved as carrying no

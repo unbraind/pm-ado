@@ -127,8 +127,8 @@ jobs:
           npm test
           npm run verify:release-publish-attestation
 
-      # Full V8 and Istanbul passes belong to CI Deep and release:check. Running
-      # both here repeats the expensive model matrices beyond the hosted budget.
+      # CI Deep and release:check own the native V8 and independent Istanbul
+      # coverage reports. This hosted step runs the quick suite without coverage.
       - name: Quick npm validation
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
         run: env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run ci:quick

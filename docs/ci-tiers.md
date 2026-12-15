@@ -7,6 +7,12 @@ jobs: Node 22/26 × npm/Bun, one full gate each, with 120 minute limits and scal
 The local pool is used unless PM_LOCAL_DEEP is off. Local npm cache is persistent;
 Bun is preinstalled and its version is logged.
 
+Each Deep leg runs the 512-sequence two-sided model and the 500-sequence
+import/export/sync model once at full depth. Each model starts in its own V8
+worker. The independent Istanbul statement pass runs the other tests and
+enforces the same source inventory and 100% threshold as before. Both package
+managers use the same coverage configuration. [Coverage reports and enforcement](statement-coverage.md).
+
 Daily Release prepares at 03:23 UTC and reconciles release intent hourly at
 minute 41. The pinned pm-ops caller uses `release:check:quick` for preparation
 with npm and Bun. Run it from a checkout with `npm run release:check:quick` or
@@ -30,7 +36,7 @@ also checks the immutable upstream workflow source.
 | Build and committed dist drift | yes | yes | — | yes |
 | Tests / property sequences | quick | quick coverage | applicable docs suites | full |
 | Typecheck, docstrings | — | release gate | — | release gate |
-| Coverage (100% statements/lines/branches/functions unchanged) | — | quick | — | full |
+| Coverage (100% statements/lines/branches/functions) | — | — | — | full |
 | Production audit and pack dry run | — | yes | pack dry run | yes |
 | Changelog consistency | — | yes | yes | yes |
 | Publish attestation / tracker-derived changelog date | via tests | yes | date verifier | yes |
@@ -57,6 +63,19 @@ full depth is deliberately not run on the overloaded development host.
 Supersedes wave-1 PR #109; that PR remains open. Companion: pm-cli-website-dyhg.
 
 ## Measurements
+
+The first GitHub-hosted run before model sharding had these elapsed job times,
+measured from job start to completion. The native V8 pass alone took about
+104 minutes on Node 22/npm. [CI Deep run 49360381299](https://github.com/unbraind/pm-ado/actions/runs/49360381299).
+
+| Matrix leg | Elapsed | Outcome |
+| --- | ---: | --- |
+| Node 22 / npm | 120m16s | Timed out |
+| Node 22 / Bun | 120m15s | Timed out |
+| Node 26 / npm | 84m07s | Passed |
+| Node 26 / Bun | 120m15s | Timed out |
+
+### Earlier PR measurements
 
 Initial quick PR run 43757691680 failed the publish verifier after 12m54s
 (Node 26) and 13m26s (Node 22), measured from job creation to completion.

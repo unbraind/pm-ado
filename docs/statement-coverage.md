@@ -20,13 +20,18 @@ statement dimension, and fails with statements 2/3. Calling both paths reaches
 
 ## Measurement and enforcement
 
-The original suite measures Node V8 lines, branches and functions and writes
-`coverage/lcov.info`. A second suite instruments the same enumerated TypeScript
-sources after native type stripping with Istanbul AST counters. Its generated
-preload substitutes only configured sources; Node child processes inherit it so
-launcher behavior is measured too. Each worker writes its counters at exit;
-the gate merges workers and filters unrelated source records out of its summary.
-The second pass keeps instrumentation out of the original V8 measurements.
+The V8 pass measures lines, branches and functions for the whole suite and writes
+`coverage/lcov.info`. The named cases in `coverageGate.stressTests` each get a
+separate worker during that pass. Native V8 collects coverage from those workers'
+Node children. Each shard reports the named test result and fails if the case
+fails, is skipped, or cannot be found.
+
+A second pass runs the other tests with independent Istanbul AST counters over
+the same enumerated TypeScript sources after native type stripping. Its generated
+preload substitutes only configured sources. Node child processes inherit the
+preload, so their launcher coverage counts too. Each worker writes counters at
+exit. The gate merges those counters and filters unrelated source records out
+of its summary. The statement pass must reach its threshold on its own.
 
 Missing statement maps/counters, missing required sources, invalid counters,
 invalid JSON and missing reports fail closed, including at a zero threshold.
@@ -39,9 +44,9 @@ rounding: the exact measured threshold passes, a fraction above it fails.
 `coverage/statements/coverage-final.json` retains merged statement maps and counters.
 Generated instrumentation and reports are ignored runtime artifacts.
 
-The unchanged required inventory is `index.ts`, `scripts/coverage-gate.ts`,
-`scripts/prepare-merge-driver.ts` and `scripts/docstring-gate.ts`. This is the
-configured four-source coverage scope, not every operational script in the repo.
+`package.json#coverageGate.sources` defines the required source inventory. The
+gate walks the configured source tree and explicitly listed scripts each time.
+The original implementation measured four sources at the time of its release.
 
 ## Regression proof and validation
 
@@ -57,7 +62,7 @@ Both tests load and fail assertions because the gate returns 0 instead of 1.
 Restoring the call makes both tests pass. The full suite adds real worker merge,
 exact-boundary, malformed/missing/stale report and runner failure scenarios.
 
-Verified local results on Node 24.19.0 and Bun 1.3.5:
+Historical results for the original two complete passes on Node 24.19.0 and Bun 1.3.5:
 
 - `npm run release:check`: PASS, 129/129 tests in each coverage pass, zero skips.
 - `bun run release:check`: PASS, 129/129 tests in each coverage pass, zero skips.

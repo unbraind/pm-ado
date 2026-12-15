@@ -4,9 +4,9 @@
  * Runs `node --test` with the runtime's built-in V8 coverage against the
  * TypeScript sources directly (Node executes `.ts` natively, so the reported
  * line numbers are the ones an author edits, not compiled output), enforces a
- * per-dimension threshold, then repeats the suite with independent Istanbul AST
- * statement counters and enforces the statement threshold. It reconciles the reported file list against the
- * files actually on disk.
+ * per-dimension threshold, then runs the statement coverage tests with
+ * independent Istanbul AST counters and enforces the statement threshold.
+ * Each report must account for the configured source files on disk.
  *
  * That last step is the reason this script exists rather than a bare
  * `node --test --test-coverage-lines=...` invocation. Node only reports files
@@ -75,6 +75,8 @@ interface CoverageGateConfig {
   readonly skipDirs?: readonly string[];
   /** Test file arguments handed to `node --test`. */
   readonly tests: readonly string[];
+  /** Named stress cases run as separate workers under native V8 coverage. */
+  readonly stressTests?: readonly { readonly file: string; readonly name: string }[];
   /** Threshold enforced on the aggregate report. */
   readonly thresholds: CoverageThresholds;
   /**
@@ -108,6 +110,57 @@ interface CoverageGateRuntime {
 /** Compiler paths used to locate a source file's emitted output. */
 interface TsConfig {
   readonly compilerOptions?: { readonly outDir?: string; readonly rootDir?: string };
+}
+
+/** Prepare test files that each run one named stress case in a coverage descendant. */
+function prepareStressShards(rootDir: string, tests: NonNullable<CoverageGateConfig["stressTests"]>): { files: string[]; skips: string[] } {
+  const files: string[] = [];
+  const skips: string[] = [];
+  if (tests.length === 0) return { files, skips };
+
+  // Node sorts test files by path before assigning workers. Starting in
+  // coverage/ allows the slow tests to run alongside the regular test files.
+  const shardDir = join("coverage", "stress");
+  mkdirSync(join(rootDir, shardDir), { recursive: true });
+  const reporter = join(rootDir, shardDir, "require-test.mjs");
+  writeFileSync(reporter, `
+/** Fail if the exact named case did not pass, including unmatched selectors. */
+export default async function* requireTest(events) {
+  let passed = false;
+  for await (const event of events) {
+    if (event.type === "test:pass" && event.data.name === process.env.PM_ADO_STRESS_TEST && !event.data.skip && !event.data.todo) passed = true;
+  }
+  if (!passed) {
+    process.exitCode = 1;
+    yield "coverage-gate: stress test did not pass: " + process.env.PM_ADO_STRESS_TEST + "\\n";
+  }
+}
+`);
+
+  for (const [index, { file, name }] of tests.entries()) {
+    console.log(`coverage-gate: scheduling V8 stress shard ${index + 1} for ${name}`);
+    const pattern = `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;
+    const shard = join(shardDir, `stress-${index + 1}.test.mjs`);
+    const args = [
+      `--test-name-pattern=${pattern}`,
+      "--test-reporter=spec", "--test-reporter-destination=stdout",
+      `--test-reporter=${pathToFileURL(reporter).href}`, "--test-reporter-destination=stdout",
+      resolve(rootDir, file),
+    ];
+    writeFileSync(join(rootDir, shard), `
+import { spawnSync } from "node:child_process";
+const { NODE_TEST_CONTEXT, NODE_TEST_WORKER_ID, ...env } = process.env;
+const result = spawnSync(process.execPath, ${JSON.stringify(args)}, {
+  env: { ...env, PM_ADO_STRESS_TEST: ${JSON.stringify(name)} },
+  stdio: "inherit",
+});
+if (result.error) throw result.error;
+process.exitCode = result.status ?? 1;
+`);
+    files.push(shard);
+    skips.push(`--test-skip-pattern=${pattern}`);
+  }
+  return { files, skips };
 }
 
 /**
@@ -462,6 +515,7 @@ export function runCoverageGate(
   const { NODE_TEST_CONTEXT: _dropCtx, NODE_TEST_WORKER_ID: _dropWid, ...cleanEnv } = process.env;
 
   const runner = runtime.runner ?? { executable: process.execPath, args: [] };
+  const stress = prepareStressShards(rootDir, config.stressTests ?? []);
   const result = spawnSync(
     runner.executable,
     [
@@ -481,6 +535,8 @@ export function runCoverageGate(
       "--test-reporter-destination=stdout",
       "--test-reporter=lcov",
       `--test-reporter-destination=${lcovPath}`,
+      ...stress.skips,
+      ...stress.files,
       ...config.tests,
     ],
     {
@@ -553,7 +609,11 @@ export function runCoverageGate(
     return 1;
   }
 
-  const statementCode = runStatementCoverage(rootDir, required, config.thresholds.statements, stdio, runtime.statementRunner ?? runner, config.tests, { ...cleanEnv, TZ: "UTC" });
+  // The AST pass independently covers the same required source inventory.
+  const statementCode = runStatementCoverage(
+    rootDir, required, config.thresholds.statements, stdio, runtime.statementRunner ?? runner,
+    [...stress.skips, ...config.tests], { ...cleanEnv, TZ: "UTC" },
+  );
   if (statementCode !== 0) return statementCode;
 
   console.log(`\ncoverage-gate: ${required.length} source file(s) reported, thresholds met.`);

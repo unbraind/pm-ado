@@ -1,0 +1,42 @@
+id: pm-ado-github-5532dc4b9a65-184
+title: "CI Deep never completes: the suite runs twice and two seeded model tests take about 30 minutes per pass"
+description: "GH issue #184: https://github.com/unbraind/pm-ado/issues/184 · author @unbraind · created 2026-12-14T20:29:34Z · updated 2026-12-14T20:31:56Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ado#184","github_author:unbraind"
+created_at: "2026-12-14T20:29:34Z"
+updated_at: "2026-12-14T21:58:18.131Z"
+author: pm-github
+comments[7]{created_at,author,text}:
+  "2026-12-14T20:34:14.898Z",codex-agent,"Reproduced at the current main head using hosted run 49360381299: Node 26 npm succeeded in 84m07s; Node 22 npm, Node 22 Bun, and Node 26 Bun timed out after 120m16s, 120m15s, and 120m15s respectively. package.json calls coverage once for either package manager. The script runs the configured suite first for native V8 LCOV, then again with Istanbul AST statement counters. The two seeded tests account for 1,499s + 449s in the first Node 26 npm pass and 1,252s + 368s in the second. Measuring the two tests with node --test and separate setup markers before changing the implementation."
+  "2026-12-14T20:44:20.277Z",codex-agent,"The Node 22 npm V8 pass alone took about 104 minutes in hosted run 49360381299. The gate now puts each full seeded case in its own V8 worker at the front of the queue, preserving the existing two-worker limit. The regular V8 and Istanbul workers skip the exact named cases. Both independent reports still require the same source inventory and every 100% threshold. Removing only the configured shard routing made the real fixture fail (1 expected exit 0); removing only package.json stressTests made the four-leg workflow contract fail (missing both entries). Restored implementation passed both selected regressions. The fixture also proves that an unmatched shard fails and V8-only execution cannot cover an otherwise missed statement."
+  "2026-12-14T20:46:21.819Z",codex-agent,Separate product work is tracked in GitHub #185 and existing item pm-ado-04v5. sync-outbox.ts recoverEffects enumerates and parses every retained PATCH intent before filtering by scope and revision. The CI change keeps the real tracker and intent history in the seeded models.
+  "2026-12-14T21:03:46.646Z",codex-agent,"Local Node validation passed typecheck, test compilation, lint, docstrings (144 declarations), duplication (0 clone pairs), and 127/127 consumer and workflow tests, including no-git packed npm/Bun and JSON/TOON health. The linked run passed 38/38 and the two new cases passed separately on Node 22.18 and Node 26.13. Linked test-result recording is disabled by repository policy, so the counts are recorded here."
+  "2026-12-14T21:22:23.065Z",codex-agent,"Local baseline on Node 24.19.0 with node --test and only timing markers: the 500-sequence model passed all 500 sequences and 50 older replays. One-time REST and SDK tracker setup took 8.759s. Iterations and final assertions took 2852.929s. The shared-host timing separates the cost of the sequence body from fixture setup; it is not a forecast for the hosted jobs."
+  "2026-12-14T21:41:06.964Z",codex-agent,"The normal quick-depth node --test sync run measured both model bodies with local timing markers. For 50 import/export/sync sequences, fixture setup took 7.641s and iterations/final assertions took 102.427s. For 52 two-sided sequences, fixture setup took 4.317s and iterations/final assertions took 269.216s. Both assertions and fixture behavior were preserved in the measurement. Deep still selects all 500 and 512 sequences and logs the named V8 shards separately."
+  "2026-12-14T21:58:12.620Z",codex-agent,The complete sync test file passed 787/787 at the existing quick depth with timing-only markers on the two model bodies. The extra full-depth local two-sided benchmark was stopped after the 52-sequence timing sample passed. Its full-depth CI obligation stands. Each shard now logs its name before the V8 pass. The final linked fixture and workflow run passed 38/38.
+files[5]{path,scope}:
+  .github/workflows/ci.yml,project
+  package.json,project
+  scripts/coverage-gate.ts,project
+  test/ci-quick-contract.test.ts,project
+  test/coverage-gate.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=1 test/coverage-gate.test.ts test/ci-quick-contract.test.ts,project,codex-agent,"2026-12-14T20:44:15.024Z",local_mutation,fix/deep-duration-1214
+docs[4]{path,scope}:
+  docs/ci-tiers.md,project
+  docs/node26-ci-timeout.md,project
+  docs/statement-coverage.md,project
+  README.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-14T20:29:34Z"
+github_link_only: false
+github_number: 184
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-14T20:31:56Z"
+github_url: "https://github.com/unbraind/pm-ado/issues/184"
+body: "CI Deep has never completed on pm-ado. While it ran on the local `pm-local` pool, its jobs waited 24 hours in the queue and were cancelled, or were superseded by the next run. On 2026-12-14 its Deep tier moved to GitHub-hosted runners. The first hosted run, [49360381299](https://github.com/unbraind/pm-ado/actions/runs/49360381299), still did not finish:\n\n| Job | Result |\n| --- | --- |\n| deep (26, npm) | success after 84 minutes |\n| deep (22, npm) | cancelled at the 2-hour `timeout-minutes` limit |\n| deep (22, bun) | cancelled at the 2-hour limit |\n| deep (26, bun) | cancelled at the 2-hour limit |\n\n### Where the time goes\n\nThese figures come from the passing deep (26, npm) job.\n\n- `npm run release:check` reaches `coverage-gate`, and the full suite then runs **twice**: once from 18:28 to 19:13 and again from 19:13 to 19:51.\n- Two seeded model tests dominate each pass:\n  - \"round-3 model: 512 two-sided sequences preserve edits and witness every base advance\" takes **1,499 s and 1,252 s**.\n  - \"500 seeded import/export/sync sequences preserve every owned field, relationships and older replay refusals\" takes **449 s and 368 s**.\n- The next slowest test is \"packed npm-global, bun-global, npx, bunx, local-bin and copied-extension commands work without git\", at 128 s and 104 s.\n\nBun and Node 22 run slower and cross the limit.\n\n### Request\n\nMake the Deep tier finish well inside its limit on a GitHub-hosted runner without weakening what it proves:\n\n1. Find out why the suite runs twice under `coverage-gate`. If one pass is redundant, run it once and keep the coverage thresholds and report.\n2. Keep the seeded model tests at full depth in Deep, but make their cost explicit. For example, give them their own shard or matrix leg, or check that the iteration count, not per-iteration setup, is what costs the time.\n3. Do not just raise `timeout-minutes` unless 1 and 2 leave a measured need, and record that measurement if so.\n\n### Acceptance\n\n- A CI Deep run dispatched on the fix branch completes all four matrix jobs on GitHub-hosted runners, each with margin under its limit.\n- Each job's duration is recorded before and after the change.\n- Coverage thresholds, seeded iteration counts and tested behaviors are unchanged, or each change is justified."

@@ -197,12 +197,20 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
   assert.ok(existsSync(bunPm), "Bun global executable must be in its private configured prefix");
   let remote: AdoWorkItem;
   const extra = new Map<number, AdoWorkItem>();
+  const historical = new Map<number, AdoWorkItem>();
   let queryIds = [1];
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    const body = JSON.parse(Buffer.concat(chunks).toString()) as { ids?: number[] };
     calls.push(req.url!); res.setHeader("content-type", "application/json");
+    const revision = /\/revisions\/(\d+)\?/u.exec(req.url!);
+    if (revision) {
+      const snapshot = historical.get(Number(revision[1]));
+      if (snapshot === undefined) res.statusCode = 404;
+      res.end(JSON.stringify(snapshot ?? {}));
+      return;
+    }
+    const body = JSON.parse(Buffer.concat(chunks).toString()) as { ids?: number[] };
     if (req.url!.includes("/wiql")) res.end(JSON.stringify({ workItems: queryIds.map((id) => ({ id })) }));
     else if (req.url!.includes("workitemsbatch")) res.end(JSON.stringify({ value: body.ids!.map((id) => id === 1 ? remote : extra.get(id)) }));
     else { res.statusCode = 500; res.end("{}"); }
@@ -239,7 +247,7 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
   }
   for (const shape of shapes) {
     await t.test(shape.name, async () => {
-      extra.clear(); queryIds = [1];
+      extra.clear(); historical.clear(); queryIds = [1];
       const tracker = join(root, `tracker-${shape.name}`); mkdirSync(tracker);
       /** Invoke the real package-manager executable, never its resolved CLI target. */
       const pm = (args: string[]) => trackedCommand(shape.binary, shape.prefix, ["--pm-path", join(tracker, ".agents/pm"), ...args, "--json"], tracker, runtime);
@@ -270,26 +278,34 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
       const rows = JSON.parse(await pm(["list", "--all", "--full"])) as { items: { id: string; status: string; ado_rev: number }[] };
       assert.equal(rows.items.length, 1); assert.equal(rows.items[0]!.status, shape.name === "copied-tracker-extension" ? "open" : "closed"); assert.equal(rows.items[0]!.ado_rev, shape.name === "copied-tracker-extension" ? 1 : 2);
       if (shape.name === "npm-global-symlink" || shape.name === "bun-global") {
+        await pm(["update", created.id, "--field", "ado_rev=1"]);
         const pmRoot = join(tracker, ".agents/pm");
         const journal = join(pmRoot, "transactions/pm-ado-sync");
         mkdirSync(journal, { recursive: true, mode: 0o700 });
         const scope = resolutionDigest([org, "Example"]);
         const plan = { item: created.id, operation: "patch", type: "", fields: { "System.Title": "Packed remote" },
-          base: null, relations: [], remote: 1, revision: 1 };
+          base: { title: "Local seed" }, relations: [], remote: 1, revision: 1 };
         const key = `${created.id}:patch:${resolutionDigest([scope, plan])}`;
         const name = `${resolutionDigest([scope, created.id, "patch", key])}.json`;
-        const response = { ...remote, fields: { ...remote.fields, "System.History": `pm-ado operation ${key}` } };
+        const response = { ...remote, relations: undefined };
+        const proof = { ...remote, fields: { ...remote.fields, "System.History": `pm-ado operation ${key}` } };
+        historical.set(2, proof);
         writeFileSync(join(journal, name), JSON.stringify({ ...plan, schema: "pm-ado/outbox/1", scope, key, state: "observed", response }), { mode: 0o600 });
+        const historyReads = calls.filter((path) => path.includes("/revisions/")).length;
         const preview = await trackedCommand(shape.binary, shape.prefix, ["--pm-path", pmRoot, "ado", "sync", "--dry-run",
           "--output-format", "toon"], tracker, runtime);
         assert.match(preview, /ok: true/u);
         assert.match(preview, /dry_run: true/u);
+        assert.equal(calls.filter((path) => path.includes("/revisions/")).length, historyReads);
         assert.ok(existsSync(join(journal, name)), "TOON preview leaves the legacy intent in place");
         const migrated = JSON.parse(await pm(["ado", "export"])) as { ok: boolean; plans: { action: string }[] };
         assert.equal(migrated.ok, true);
         assert.equal(migrated.plans[0]!.action, "none");
         assert.ok(!existsSync(join(journal, name)));
-        assert.deepEqual(JSON.parse(readFileSync(join(journal, "settled-patches", name), "utf8")).response, response);
+        const archived = JSON.parse(readFileSync(join(journal, "settled-patches", name), "utf8"));
+        assert.equal(calls.filter((path) => path.includes("/revisions/")).length, historyReads + 1);
+        assert.deepEqual(archived.response, { id: remote.id, rev: remote.rev, fields: remote.fields });
+        assert.deepEqual(archived.proof, proof);
       }
       await pm(["update", created.id, "--field", "ado_rev=2", "--field", 'ado_sync_base={"ado_base_partial":1,"relations":[]}']);
       const presence = JSON.parse(await pm(["ado", "refresh-plan", "--fields", "title,relations"])) as { hydrate: unknown[]; accounting: { cached: number; read: number }[] };

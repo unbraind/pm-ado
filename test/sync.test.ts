@@ -2169,12 +2169,13 @@ function settledIntentFiles(f: SyncFixture) {
 }
 
 /** Write a released PATCH record with the exact key and marker of its original plan. */
-function legacyBatchIntent(f: SyncFixture, local: runtimeSdk.ItemMetadata, remote: AdoWorkItem, revision: number, state: OutboxState) {
+function legacyBatchIntent(f: SyncFixture, local: runtimeSdk.ItemMetadata, remote: AdoWorkItem, revision: number, state: OutboxState,
+  relations: JsonPatchOperation[] = []) {
   const directory = join(f.pmRoot, "transactions/pm-ado-sync");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const scope = resolutionDigest([f.org, "Project"]);
   const plan = { item: local.id, operation: "patch", type: "", fields: { "System.Title": `Accepted ${revision}` },
-    base: localValues(local), relations: [], remote: remote.id, revision };
+    base: localValues(local), relations, remote: remote.id, revision };
   const key = `${local.id}:patch:${resolutionDigest([scope, plan])}`;
   const name = `${resolutionDigest([scope, local.id, "patch", key])}.json`;
   const accepted = { ...remote, rev: revision + 1, fields: { ...remote.fields, ...plan.fields, "System.History": `pm-ado operation ${key}` } };
@@ -2192,6 +2193,89 @@ async function legacyBatchFixture(t: test.TestContext) {
   assert.equal((await f.command("import")).ok, true);
   return { f, local: rowForAzure((await f.pm.listAllComplete()).items, 1), remote };
 }
+
+test("fully witnessed legacy PATCHes defer historical proof from each preview to settlement", async (t) => {
+  const { f, local, remote } = await legacyBatchFixture(t);
+  const relation = { rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/2` };
+  const intent = legacyBatchIntent(f, local, remote, 1, "dispatched",
+    [{ op: "add", path: "/relations/-", value: relation }]);
+  const observed = legacyBatchIntent(f, local, remote, 2, "observed");
+  const base = JSON.parse(String(local.ado_sync_base)) as ReturnType<typeof localValues>;
+  await f.setFields(local.id, { ado_rev: 1, ado_sync_base: JSON.stringify({ ...base,
+    ado_agreed_revisions: JSON.stringify({ title: 50, relations: 50, description: 1 }) }) });
+
+  const unavailable = await f.observed("sync", (event) => {
+    if (event.operation.endsWith("/revisions/2")) f.fail(event.phase === "before" ? 503 : 0);
+  }, { dryRun: true });
+  assert.equal(unavailable.ok, true, JSON.stringify(unavailable));
+  assert.equal(f.requests.filter(({ path }) => path.includes("/revisions/")).length, 0);
+
+  for (const [mode, format] of [["import", "--json"], ["export", "--json"], ["sync", "--output-format=toon"]] as const) {
+    const preview = await f.host(["ado", mode, "--dry-run", format]);
+    assert.equal(preview.code, 0, preview.stderr || preview.stdout);
+    assert.match(preview.stdout, /"?ok"?:\s*true/u);
+  }
+  assert.deepEqual(settledIntentFiles(f), []);
+  assert.equal(readFileSync(intent.path, "utf8"), intent.bytes);
+  assert.equal(f.requests.filter(({ path }) => path.includes("/revisions/")).length, 0);
+
+  let published = false;
+  const failedSettlement = await f.observed("sync", (event) => {
+    if (event.operation === "agreement" && event.phase === "after") published = true;
+    if (!event.operation.endsWith("/revisions/2")) return;
+    assert.equal(published, true, "durable agreement precedes the historical proof used for settlement");
+    f.fail(event.phase === "before" ? 503 : 0);
+  });
+  assert.equal(failedSettlement.code, "ADO_REMOTE");
+  assert.deepEqual(settledIntentFiles(f), []);
+  assert.equal(readFileSync(intent.path, "utf8"), intent.bytes);
+  assert.equal(readFileSync(observed.path, "utf8"), observed.bytes);
+  // The next command can settle the same active bytes once the provider serves proof.
+  f.response("2", { ...intent.accepted, relations: [relation] });
+  assert.equal((await f.command("import")).ok, true);
+  assert.deepEqual(intentFiles(f), []);
+  assert.deepEqual(settledIntentFiles(f).map((file) => basename(file)).sort(), [intent.name, observed.name].sort());
+  assert.equal(f.requests.filter(({ path }) => path.includes("/revisions/")).length, 2);
+  assert.equal(f.requests.filter(({ method }) => method === "PATCH").length, 0);
+});
+
+test("a fully witnessed legacy PATCH leaves an unrelated explicit export behind the stored revision fence", async (t) => {
+  const { f, local, remote } = await legacyBatchFixture(t);
+  const accepted = legacyBatchIntent(f, local, remote, 49, "observed");
+  remote.fields["System.Title"] = accepted.plan.fields["System.Title"];
+  const base = JSON.parse(String(local.ado_sync_base)) as ReturnType<typeof localValues>;
+  await f.setFields(local.id, { ado_rev: 49, ado_sync_base: JSON.stringify({ ...base,
+    title: remote.fields["System.Title"], ado_agreed_revisions: JSON.stringify({ title: 50, description: 49 }) }) });
+  await f.pm.update(local.id, { title: String(remote.fields["System.Title"]), description: "Unrelated local edit" });
+  f.response("50", accepted.accepted);
+
+  const result = await f.command("export");
+  assert.equal(result.code, "ADO_CONFLICT", JSON.stringify(result));
+  assertConflictRevisions(result, 49, 50);
+  assert.equal(readFileSync(accepted.path, "utf8"), accepted.bytes);
+  assert.ok(f.requests.every(({ method, path }) => method !== "PATCH" && !path.includes("/revisions/")));
+});
+
+test("a missing or same-revision witness on any written key still needs planning proof", async (t) => {
+  const { f, local, remote } = await legacyBatchFixture(t);
+  const intent = legacyBatchIntent(f, local, remote, 1, "dispatched",
+    [{ op: "remove", path: "/relations/0" }]);
+  const base = JSON.parse(String(local.ado_sync_base)) as ReturnType<typeof localValues>;
+  f.response("2", intent.accepted);
+  for (const [title, relations] of [[50, 1], [1, 50], [50, undefined]] as const) {
+    await f.setFields(local.id, { ado_rev: 1, ado_sync_base: JSON.stringify({ ...base,
+      ado_agreed_revisions: JSON.stringify({ title, relations }) }) });
+    const result = await outbox(f).recoverEffects([remote], [await row(f.pm)]);
+    assert.deepEqual(result.get(local.id)?.[0]?.accepted, intent.accepted);
+  }
+  assert.equal(f.requests.filter(({ path }) => path.includes("/revisions/")).length, 3);
+  assert.equal(readFileSync(intent.path, "utf8"), intent.bytes);
+});
+
+test("recovery docs condition interrupted archive cleanup on settlement and the intent lease", () => {
+  const docs = readFileSync(new URL("../docs/sync-recovery.md", import.meta.url), "utf8");
+  assert.match(docs, /A later applying command validates the\s+archived copy and completes removal\s+once the item reaches settlement and the\s+intent lease is available/u);
+});
 
 test("legacy PATCH migration resumes interrupted batches within the count and time budgets", async (t) => {
   const { f, local, remote } = await legacyBatchFixture(t);
@@ -2251,10 +2335,15 @@ test("legacy PATCH migration defers slow proof and contended leases while archiv
   let unblock!: () => void;
   let queried = false;
   const delayed = new Promise<void>((done) => { unblock = done; });
-  f.beforeRevision(async () => { queried = true; await delayed; });
-  const watchdog = setTimeout(unblock, 1_500);
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  f.beforeRevision(async () => {
+    queried = true;
+    watchdog ??= setTimeout(unblock, 1_500);
+    await delayed;
+  });
   const held = await runtimeSdk.acquireLockLease(f.pmRoot, `ado-outbox-${locked.name.slice(0, -5)}`, 30, "peer");
   try {
+    assert.equal(watchdog, undefined, "command setup must not arm the proof watchdog");
     const result = await f.command("sync");
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(queried, true);
@@ -2355,6 +2444,69 @@ test("legacy PATCH migration starts after the directed import publishes agreemen
   assert.equal(f.items.get(1)!.fields["Microsoft.VSTS.Common.Priority"], 1);
 });
 
+test("exact PATCH replay keeps the immediate snapshot when archival needs different historical proof", async (t) => {
+  for (const legacy of [false, true]) await t.test(legacy ? "interrupted old-format archive" : "interrupted archive publication", async (sub) => {
+    const { f, item } = await importedFixture(sub);
+    const original = structuredClone(f.items.get(1)!);
+    const base = localValues(await row(f.pm));
+    const fields = { "System.Title": "Accepted replay title" };
+    await f.pm.update(item.id, { title: fields["System.Title"] });
+    f.afterPatch(async (response) => {
+      f.items.set(response.id, structuredClone(response));
+      delete response.fields["System.History"];
+      delete response.relations;
+    });
+    const immediate = await outbox(f).patch(item.id, original, fields, [], base);
+    const historical = structuredClone(f.items.get(1)!);
+    assert.notDeepEqual(immediate, historical);
+    assert.deepEqual(await outbox(f).patch(item.id, original, fields, [], base), immediate);
+
+    await crashAt(f, "sync", (event) => event.operation === "archive-patch" && event.phase === "after");
+    const [file] = settledIntentFiles(f);
+    assert.ok(file);
+    assert.equal(intentFiles(f).length, 1);
+    if (legacy) {
+      // Released versions archived the proof in the response slot before unlinking the active record.
+      const { proof: _proof, ...previous } = JSON.parse(readFileSync(file, "utf8"));
+      writeFileSync(file, JSON.stringify({ ...previous, response: historical }));
+    }
+    assert.deepEqual(await outbox(f).patch(item.id, original, fields, [], base), immediate);
+    const result = await f.command("sync");
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(intentFiles(f), []);
+    const replay = outbox(f);
+    assert.deepEqual(await replay.patch(item.id, original, fields, [], base), immediate);
+    const archived = JSON.parse(readFileSync(file, "utf8"));
+    assert.deepEqual(archived.response, immediate);
+    assert.deepEqual(archived.proof, historical);
+    const durable = JSON.parse(String((await row(f.pm)).ado_sync_base)) as ReturnType<typeof localValues>;
+    const historyReads = f.requests.filter(({ path }) => path.includes("/revisions/")).length;
+    await replay.settlePatches(item.id, original.id, durable);
+    assert.equal(f.requests.filter(({ path }) => path.includes("/revisions/")).length, historyReads);
+    assert.equal(f.requests.filter(({ method }) => method === "PATCH").length, 1);
+  });
+});
+
+test("exact archived replay falls back to the proven historical snapshot when the PATCH response was lost", async (t) => {
+  const { f, item } = await importedFixture(t);
+  const original = structuredClone(f.items.get(1)!);
+  const base = localValues(await row(f.pm));
+  const fields = { "System.Title": "Accepted without a response" };
+  await f.pm.update(item.id, { title: fields["System.Title"] });
+  f.effect("network-after");
+  await assert.rejects(outbox(f).patch(item.id, original, fields, [], base));
+  const historical = structuredClone(f.items.get(1)!);
+  const [active] = intentFiles(f);
+  assert.equal(JSON.parse(readFileSync(active!, "utf8")).response, undefined);
+  await crashAt(f, "sync", (event) => event.operation === "archive-patch" && event.phase === "after");
+  assert.deepEqual(intentFiles(f), [active]);
+  assert.deepEqual(await outbox(f).patch(item.id, original, fields, [], base), historical);
+  assert.equal((await f.command("sync")).ok, true);
+  assert.deepEqual(intentFiles(f), []);
+  assert.deepEqual(await outbox(f).patch(item.id, original, fields, [], base), historical);
+  assert.equal(f.requests.filter(({ method }) => method === "PATCH").length, 1);
+});
+
 test("a fresh PATCH can settle from historical proof when the immediate response omits its marker", async (t) => {
   const { f, item } = await importedFixture(t);
   await f.pm.update(item.id, { title: "Fresh title" });
@@ -2367,7 +2519,9 @@ test("a fresh PATCH can settle from historical proof when the immediate response
   assert.deepEqual(intentFiles(f), []);
   const [archived] = settledIntentFiles(f);
   assert.ok(archived);
-  assert.match(JSON.parse(readFileSync(archived, "utf8")).response.fields["System.History"], /^pm-ado operation /u);
+  const { response, proof } = JSON.parse(readFileSync(archived, "utf8"));
+  assert.equal(response.fields["System.History"], undefined);
+  assert.match(proof.fields["System.History"], /^pm-ado operation /u);
   assert.equal(f.requests.filter(({ path }) => path.includes("/revisions/")).length, 1);
 });
 
@@ -2526,7 +2680,8 @@ test("PATCH archive validates settled copies and keeps active bytes on an archiv
   const plan = JSON.parse(acceptedBytes) as {
     fields: Record<string, unknown>; base: ReturnType<typeof localValues>; relations: JsonPatchOperation[]; state: OutboxState; response: AdoWorkItem;
   };
-  for (const corrupt of [{ ...plan, state: "dispatched" }, { ...plan, response: { ...plan.response, rev: 99 } }]) {
+  for (const corrupt of [{ ...plan, state: "dispatched" }, { ...plan, response: { ...plan.response, rev: 99 } },
+    { ...plan, response: undefined, proof: plan.response }, { ...plan, proof: { ...plan.response, rev: 99 } }]) {
     writeFileSync(archived, JSON.stringify(corrupt));
     await assert.rejects(outbox(f).patch(local.id, original, plan.fields, plan.relations, plan.base), /archived PATCH is invalid/u);
     writeFileSync(active, acceptedBytes);

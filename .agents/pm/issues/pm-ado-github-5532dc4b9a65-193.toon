@@ -1,0 +1,43 @@
+id: pm-ado-github-5532dc4b9a65-193
+title: "Follow-ups from #188: witnessed-PATCH history reads, stable replay snapshot, recovery doc wording, test watchdog"
+description: "GH issue #193: https://github.com/unbraind/pm-ado/issues/193 · author @unbraind · created 2026-12-15T08:46:02Z · updated 2026-12-15T08:46:02Z"
+type: Issue
+status: in_progress
+priority: 2
+tags[2]: "gh:unbraind/pm-ado#193","github_author:unbraind"
+created_at: "2026-12-15T08:46:02Z"
+updated_at: "2026-12-15T12:11:52.162Z"
+assignee: codex-agent
+claim_principal: codex-agent
+author: pm-github
+comments[6]{created_at,author,text}:
+  "2026-12-15T11:49:03.482Z",codex-agent,"Claimed the imported issue. The current docs disagree with ci:quick and promise next-command archive cleanup despite settlement and lease prerequisites. Source inspection confirms the early watchdog, benchmark witness gap, unconditional planning proof and archive response overwrite. Reproducing in the real tracker and Azure loopback fixtures."
+  "2026-12-15T11:50:22.222Z",codex-agent,"Red on main: CI tier wording, conditional recovery wording and the early watchdog each failed their own contract (0/3). The fixes align the two docs and arm the watchdog only on receipt of the Azure proof request."
+  "2026-12-15T11:52:38.475Z",codex-agent,"Paired benchmark on main: full agreement made 0/0 historical GETs in preview/first apply at both 10 and 100 accepted PATCHes. Holding ado_rev at 1 for an unrelated Azure description edit made 10/10 and 100/100 historical GETs with the same title witnesses and journal counts. The new mixed scalar/relations preview regression also reproduces a 503 from an unnecessary planning GET."
+  "2026-12-15T11:57:44.762Z",codex-agent,The paired preview/first-apply GET counts are now 0/0 for both agreement cases and both journal sizes. Exact replay previously returned a different response after active removal in both normal and interrupted old-format archives. Replaying under the original intent lease preserves the recorded snapshot and carries marker-bearing proof separately when needed. The missing-response control continues to return proven history. No accepted PATCH is sent again.
+  "2026-12-15T12:04:01.191Z",codex-agent,"Isolated behavioral reverts: original CI wording, archive cleanup wording and early watchdog failed 3/3 focused assertions. Removing only the planning witness skip failed the zero-GET preview and stale explicit export fence while the missing/same-revision witness control passed. Removing only the paired benchmark partial row failed its output contract. Replacing the preserved response with historical proof failed exact replay after both current and old-format archive moves; removing only old-copy repair failed the old-format child while the current-format child passed. The response-lost history fallback remained green."
+  "2026-12-15T12:11:52.162Z",codex-agent,The pinned PM-linked test passed 13/13. Packed consumer launchers passed with a TOON preview that sends no historical GET and a JSON applying export that sends one proof GET and preserves the original response. Strict health passed with an isolated global directory. The normal local configuration still reports the existing managed-extension host-version skew tracked by pm-ado-extension-host-skew.
+files[6]{path,scope}:
+  scripts/benchmark-sync-outbox.ts,project
+  sync-outbox.ts,project
+  test/benchmark-sync-outbox.test.ts,project
+  test/ci-quick-contract.test.ts,project
+  test/packed-install-shapes.test.ts,project
+  test/sync.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "node --test --test-concurrency=1 --test-name-pattern=\"CI tiers show|recovery docs condition|legacy PATCH migration defers slow|fully witnessed legacy|same-revision witness|exact PATCH replay keeps|exact archived replay falls|a fresh PATCH can settle|archive validates settled|paired journal benchmark\" test/ci-quick-contract.test.ts test/sync.test.ts test/benchmark-sync-outbox.test.ts",project,180,codex-agent,"2026-12-15T12:04:54.019Z",local_mutation,fix/outbox-followups-1215
+docs[3]{path,scope}:
+  docs/ci-tiers.md,project
+  docs/sync-recovery.md,project
+  docs/sync.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-15T08:46:02Z"
+github_link_only: false
+github_number: 193
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-15T08:46:02Z"
+github_url: "https://github.com/unbraind/pm-ado/issues/193"
+body: "Follow-ups from the CodeRabbit full review of #188 (bounded outbox recovery, head 6012fe9). None loses data or duplicates a write. #188 passed CI Deep on every leg (run 49479889745), so these were split out rather than holding the PR.\n\n**Correctness of docs**\n1. `docs/ci-tiers.md:37`: the PR Node 26 row says \"quick coverage\", but the coverage row says PR CI runs no coverage, and `ci:quick` runs `npm test` without it. Change it to \"quick\".\n2. `docs/sync-recovery.md:132`: the doc promises that the next applying command completes an interrupted archive move. If planning still needs a history read (for example, an unrelated field holds `ado_rev` at the PATCH's asserted revision) and that read fails with 503, the command exits before it validates the archive. Both copies remain. Say that a later applying command completes the removal once the item reaches settlement and the intent lease is free.\n\n**Behaviour**\n3. Planning still reads history for fully witnessed legacy PATCHes (`docs/sync-recovery.md:149`, `recoverEffects`). It fetches the revision after each active PATCH whose remote revision has advanced past the intent while `ado_rev` has not, without checking witnesses. That is one GET per such record per command, outside the 32-record cap and the 150 ms proof allowance. Skip the planning proof read when every written key, including relations, has a witness newer than the intent revision, and leave that proof to settlement.\n4. Exact replay can return two different snapshots (`docs/sync.md:166`, test near `test/sync.test.ts:2358`). While the active file exists, replay returns the immediate PATCH response. After archival it returns the historical revision used as proof. Neither path re-sends the PATCH, but the replayed response should be stable. Store the original response separately from the proof. If no immediate response was recorded, replay the proven historical response.\n\n**Tests and measurement**\n5. `test/sync.test.ts:2255`: the 1,500 ms watchdog starts before lease acquisition and command setup. On a loaded runner, `delayed` can already have resolved when the revision hook runs, and the test then fails although the deadline works. Arm the watchdog inside `beforeRevision`, clear it in cleanup, and keep it longer than the request deadline.\n6. `scripts/benchmark-sync-outbox.ts:54`: the benchmark sets `ado_rev` newer than every accepted legacy request, so planning never takes the history-read path in item 3. Add a paired case with the same PATCH count and a durable title witness, but with `ado_rev` held back by an unrelated field. Report historical GET counts alongside timings.\n\nItems 3 and 6 belong together: measure first, then remove the reads."

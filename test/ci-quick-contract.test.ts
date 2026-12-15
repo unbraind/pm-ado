@@ -45,6 +45,12 @@ test("hosted Node 26 runs the package test suite once without either coverage pa
   assert.ok(steps.every((step) => !step.run?.includes("npm run release:check")));
 });
 
+test("CI tiers show quick tests and no coverage on ordinary PRs", () => {
+  const docs = readFileSync(new URL("../docs/ci-tiers.md", import.meta.url), "utf8");
+  assert.match(docs, /^\| Tests \/ property sequences \| quick \| quick \|/mu);
+  assert.match(docs, /^\| Coverage .* \| — \| — \|/mu);
+});
+
 test("CI Deep uses full model depth and Daily Release runs quick-depth npm and Bun coverage", () => {
   assert.deepEqual(commands("release:check").filter((command) => command.includes("scripts/coverage-gate.ts")), ["node scripts/coverage-gate.ts"]);
   assert.deepEqual(manifest.coverageGate.thresholds, { statements: 100, lines: 100, branches: 100, functions: 100 });

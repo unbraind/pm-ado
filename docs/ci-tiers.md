@@ -34,7 +34,7 @@ also checks the immutable upstream workflow source.
 | --- | --- | --- | --- | --- |
 | npm ci, strict pm health and merge drivers | install | yes | yes | yes |
 | Build and committed dist drift | yes | yes | — | yes |
-| Tests / property sequences | quick | quick coverage | applicable docs suites | full |
+| Tests / property sequences | quick | quick | applicable docs suites | full |
 | Typecheck, docstrings | — | release gate | — | release gate |
 | Coverage (100% statements/lines/branches/functions) | — | — | — | full |
 | Production audit and pack dry run | — | yes | pack dry run | yes |

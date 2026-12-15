@@ -231,6 +231,7 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
   let afterPatch: ((item: AdoWorkItem) => Promise<void>) | undefined;
   let afterBatch: (() => Promise<void>) | undefined;
   let afterCreate: (() => Promise<void>) | undefined;
+  let beforeRevision: (() => Promise<void>) | undefined;
   const revisions = new Map<string, AdoWorkItem>();
   const responses = new Map<string, unknown>();
   const server = createServer(async (req, res) => {
@@ -251,6 +252,7 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
       if (effect === "malformed") { res.statusCode = malformedStatus; res.end("not JSON"); return; }
       send(status, omitRelations ? { ...item, relations: undefined } : item);
     };
+    if (url.pathname.includes("/revisions/")) await beforeRevision?.();
     if (responses.has(url.pathname.split("/").at(-1)!)) { send(200, responses.get(url.pathname.split("/").at(-1)!)); return; }
     if (patchStatus && req.method === "PATCH") { send(patchStatus, { message: "Write refused", typeKey: "RuleValidationException", errorCode: 0, eventId: 0 }); return; }
     if (writeStatus && (req.method === "PATCH" || url.pathname.includes("/workitems/"))) { send(writeStatus, { message: "Write refused", typeKey: "RuleValidationException", errorCode: 0, eventId: 0 }); return; }
@@ -373,6 +375,7 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
   return { pm, pmRoot, root, org, items, requests, command, observed, host, env, setFields,
     afterCreate: (hook: () => Promise<void>) => { afterCreate = hook; },
     afterBatch: (hook: () => Promise<void>) => { afterBatch = hook; },
+    beforeRevision: (hook: () => Promise<void>) => { beforeRevision = hook; },
     afterPatch: (hook: (item: AdoWorkItem) => Promise<void>) => { afterPatch = hook; },
     response: (endpoint: string, value: unknown) => { responses.set(endpoint, value); },
     effect: (outcome: (typeof effects)[number]) => { effects.push(outcome); },
@@ -1980,7 +1983,7 @@ test("blocking review: local edits during Azure create retain identity and expor
 });
 
 /** Kill a real SDK command process at one observed boundary; the REST fixture stays alive. */
-async function crashAt(f: Awaited<ReturnType<typeof fixture>>, mode: "import" | "export" | "sync", target: number, options: Record<string, unknown> = {}, peer?: () => Promise<void>) {
+async function crashAt(f: Awaited<ReturnType<typeof fixture>>, mode: "import" | "export" | "sync", target: number | ((event: SyncBoundary) => boolean), options: Record<string, unknown> = {}, peer?: () => Promise<void>) {
   const child = fork(join(repo, "test/helpers/sync-crash-worker.ts"), [f.pmRoot, mode, JSON.stringify(options)], {
     cwd: f.root, env: { ...f.env, GIT_CEILING_DIRECTORIES: tmpdir(), PATH: f.pmRoot },
     execArgv: [], stdio: ["ignore", "ignore", "pipe", "ipc"],
@@ -1989,9 +1992,9 @@ async function crashAt(f: Awaited<ReturnType<typeof fixture>>, mode: "import" | 
   let peerEdit: Promise<void> = Promise.resolve();
   child.stderr!.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
   child.on("message", (input: unknown) => {
-    const message = input as { kind: string; index: number };
+    const message = input as { kind: string; index: number; event: SyncBoundary };
     if (message.kind === "boundary") {
-      if (message.index === target) {
+      if (typeof target === "number" ? message.index === target : target(message.event)) {
         hit = true;
         peerEdit = Promise.resolve().then(peer).finally(() => { child.kill("SIGKILL"); });
         void peerEdit.catch(() => {});
@@ -2162,6 +2165,133 @@ function settledIntentFiles(f: SyncFixture) {
   const directory = join(f.pmRoot, "transactions/pm-ado-sync/settled-patches");
   return existsSync(directory) ? readdirSync(directory).filter((name) => name.endsWith(".json")).map((name) => join(directory, name)) : [];
 }
+
+/** Write a released PATCH record with the exact key and marker of its original plan. */
+function legacyBatchIntent(f: SyncFixture, local: runtimeSdk.ItemMetadata, remote: AdoWorkItem, revision: number, state: OutboxState) {
+  const directory = join(f.pmRoot, "transactions/pm-ado-sync");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const scope = resolutionDigest([f.org, "Project"]);
+  const plan = { item: local.id, operation: "patch", type: "", fields: { "System.Title": `Accepted ${revision}` },
+    base: localValues(local), relations: [], remote: remote.id, revision };
+  const key = `${local.id}:patch:${resolutionDigest([scope, plan])}`;
+  const name = `${resolutionDigest([scope, local.id, "patch", key])}.json`;
+  const accepted = { ...remote, rev: revision + 1, fields: { ...remote.fields, ...plan.fields, "System.History": `pm-ado operation ${key}` } };
+  const path = join(directory, name);
+  const bytes = JSON.stringify({ ...plan, schema: "pm-ado/outbox/1", scope, key, state, response: state === "observed" ? accepted : undefined });
+  writeFileSync(path, bytes, { mode: 0o600 });
+  return { path, name, bytes, plan, accepted };
+}
+
+/** Publish durable agreement before inserting prior-revision journal records. */
+async function legacyBatchFixture(t: test.TestContext) {
+  const { f } = await importedFixture(t);
+  const remote = f.items.get(1)!;
+  remote.rev = 50;
+  assert.equal((await f.command("import")).ok, true);
+  return { f, local: rowForAzure((await f.pm.listAllComplete()).items, 1), remote };
+}
+
+test("legacy PATCH migration resumes interrupted batches within the count and time budgets", async (t) => {
+  const { f, local, remote } = await legacyBatchFixture(t);
+  const settled = Array.from({ length: 35 }, (_, index) => legacyBatchIntent(f, local, remote, index + 1, "observed"));
+  const unresolved = legacyBatchIntent(f, local, remote, remote.rev, "prepared");
+
+  await crashAt(f, "sync", (event) => event.operation === "archive-patch" && event.phase === "after");
+  assert.equal(intentFiles(f).length, 36, "a crash between publication and removal retains the active copy");
+  assert.equal(basename(settledIntentFiles(f)[0]!), settled[0]!.name);
+
+  let removed = 0;
+  let time = performance.now();
+  const clock = t.mock.method(performance, "now", () => time);
+  try {
+    const resumed = await f.observed("sync", (event) => {
+      if (event.operation === "remove-patch" && event.phase === "after") {
+        removed++;
+        time += 800;
+      }
+    });
+    assert.equal(resumed.ok, true, JSON.stringify(resumed));
+    assert.equal(removed, 1, "once the time budget is spent, leave the rest of the batch for another command");
+    assert.equal(intentFiles(f).length, 35);
+
+    const next = await f.command("sync");
+    assert.equal(next.ok, true, JSON.stringify(next));
+    assert.equal(settledIntentFiles(f).length, 33, "one command may migrate at most 32 legacy records");
+    assert.equal(intentFiles(f).length, 3);
+
+    const final = await f.command("sync");
+    assert.equal(final.ok, true, JSON.stringify(final));
+  } finally { clock.mock.restore(); }
+  assert.deepEqual(intentFiles(f), [unresolved.path]);
+  assert.equal(readFileSync(unresolved.path, "utf8"), unresolved.bytes);
+  const archived = new Map(settledIntentFiles(f).map((file) => [basename(file), readFileSync(file, "utf8")]));
+  assert.equal(archived.size, settled.length);
+  for (const { name, accepted } of settled) assert.deepEqual(JSON.parse(archived.get(name)!).response, accepted);
+  const { plan, accepted } = settled[0]!;
+  assert.deepEqual(await outbox(f).patch(local.id, { ...remote, rev: plan.revision }, plan.fields, [], plan.base), accepted);
+  assert.equal(f.requests.filter(({ method }) => method === "PATCH").length, 0);
+});
+
+test("legacy PATCH migration defers slow proof and contended leases while archiving other records", async (t) => {
+  const { f, local, remote } = await legacyBatchFixture(t);
+  const dispatched = legacyBatchIntent(f, local, remote, 1, "dispatched");
+  const locked = legacyBatchIntent(f, local, remote, 2, "observed");
+  const movable = legacyBatchIntent(f, local, remote, 3, "observed");
+  const unavailable = await f.observed("sync", (event) => {
+    if (event.operation.endsWith("/revisions/2")) f.fail(event.phase === "before" ? 503 : 0);
+  });
+  assert.equal(unavailable.code, "ADO_REMOTE");
+  assert.deepEqual(settledIntentFiles(f), []);
+  assert.equal(readFileSync(dispatched.path, "utf8"), dispatched.bytes);
+  f.response("2", dispatched.accepted);
+  let unblock!: () => void;
+  let queried = false;
+  const delayed = new Promise<void>((done) => { unblock = done; });
+  f.beforeRevision(async () => { queried = true; await delayed; });
+  const watchdog = setTimeout(unblock, 1_500);
+  const held = await runtimeSdk.acquireLockLease(f.pmRoot, `ado-outbox-${locked.name.slice(0, -5)}`, 30, "peer");
+  try {
+    const result = await f.command("sync");
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(queried, true);
+    assert.deepEqual(intentFiles(f).sort(), [dispatched.path, locked.path].sort());
+    assert.equal(readFileSync(dispatched.path, "utf8"), dispatched.bytes);
+    assert.equal(readFileSync(locked.path, "utf8"), locked.bytes);
+    assert.deepEqual(settledIntentFiles(f).map((file) => basename(file)), [movable.name]);
+  } finally {
+    clearTimeout(watchdog);
+    unblock();
+    await held.release();
+  }
+  let time = performance.now();
+  const clock = t.mock.method(performance, "now", () => time);
+  try {
+    const lateProof = await f.observed("sync", (event) => {
+      if (event.phase === "after" && event.operation.endsWith("/revisions/2")) time += 800;
+    });
+    assert.equal(lateProof.ok, true, JSON.stringify(lateProof));
+    assert.deepEqual(intentFiles(f).sort(), [dispatched.path, locked.path].sort());
+  } finally { clock.mock.restore(); }
+  assert.equal((await f.command("sync")).ok, true);
+  assert.deepEqual(intentFiles(f), []);
+  assert.deepEqual(settledIntentFiles(f).map((file) => basename(file)).sort(), [dispatched.name, locked.name, movable.name].sort());
+});
+
+test("a fresh PATCH can settle from historical proof when the immediate response omits its marker", async (t) => {
+  const { f, item } = await importedFixture(t);
+  await f.pm.update(item.id, { title: "Fresh title" });
+  f.afterPatch(async (response) => {
+    f.items.set(response.id, structuredClone(response));
+    delete response.fields["System.History"];
+  });
+  const result = await f.command("sync");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(intentFiles(f), []);
+  const [archived] = settledIntentFiles(f);
+  assert.ok(archived);
+  assert.match(JSON.parse(readFileSync(archived, "utf8")).response.fields["System.History"], /^pm-ado operation /u);
+  assert.equal(f.requests.filter(({ path }) => path.includes("/revisions/")).length, 1);
+});
 
 for (const scenario of ["unresolved", "partial", "partial-relations", "settled"] as const) {
   test(`PATCH settlement matrix ${scenario}: crash and peer boundaries preserve the original effect and per-key witnesses`, async (t) => {

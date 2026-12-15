@@ -1,6 +1,6 @@
 /** Time real sync commands against independently varied legacy active-journal populations. */
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,6 +12,7 @@ import { closeServer, listenOnLoopback } from "../test/helpers/http-fixture.ts";
 const repo = resolve(import.meta.dirname, "..");
 const counts = [10, 100, 1_000, 5_000];
 const alreadyArchived = process.argv.includes("--archived");
+const migration = process.argv.includes("--migration");
 process.env.PM_TELEMETRY_DISABLED = "1";
 process.env.PM_SENTRY_DISABLED = "1";
 process.env.ADO_PROJECT = "Project";
@@ -75,6 +76,13 @@ async function measure(settled: number, unresolved: number) {
         return performance.now() - started;
       }
       const firstApply = await time(false);
+      if (migration) {
+        const archive = join(journal, "settled-patches");
+        const active = readdirSync(journal).filter((entry) => entry.endsWith(".json")).length;
+        const archived = existsSync(archive) ? readdirSync(archive).filter((entry) => entry.endsWith(".json")).length : 0;
+        assert.equal(active + archived, settled + unresolved, "every seeded record must remain recoverable");
+        return [settled, unresolved, Math.round(firstApply), active, archived];
+      }
       const previews = [];
       for (let run = 0; run < 5; run++) previews.push(await time(true));
       const applies = [];
@@ -89,6 +97,11 @@ async function measure(settled: number, unresolved: number) {
   }
 }
 
-console.log("settled,unresolved,first_apply_ms,preview_median_ms,apply_median_ms");
-for (const count of counts) console.log((await measure(count, 10)).join(","));
-for (const count of counts.slice(1)) console.log((await measure(10, count)).join(","));
+if (migration) {
+  console.log("settled,unresolved,first_apply_ms,active_after,archived_after");
+  for (const count of [1_000, 2_500, 5_000]) console.log((await measure(count, 10)).join(","));
+} else {
+  console.log("settled,unresolved,first_apply_ms,preview_median_ms,apply_median_ms");
+  for (const count of counts) console.log((await measure(count, 10)).join(","));
+  for (const count of counts.slice(1)) console.log((await measure(10, count)).join(","));
+}

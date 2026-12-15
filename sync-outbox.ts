@@ -1,7 +1,7 @@
 /** Durable package intents for revision-checked Azure effects and recoverable creation. */
 import { mkdir, readFile, chmod, readdir, lstat, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { ItemMetadata, LockLease } from "@unbrained/pm-cli/sdk";
+import type { ItemMetadata, LockLease, PmSettings } from "@unbrained/pm-cli/sdk";
 import { ADO_FIELD_MAP, type Values } from "./sync.ts";
 import { baseFields, readBaseRevisions } from "./agreement.ts";
 import { loadResolutionSdk, resolutionDigest } from "./resolution.ts";
@@ -73,7 +73,13 @@ interface Intent {
 interface TrackedPatch {
   intent: Intent;
   accepted?: AdoWorkItem;
+  /** Records found during planning share the command's migration allowance. */
+  legacy: boolean;
 }
+
+const MIGRATION_MAX_RECORDS = 32;
+const MIGRATION_BUDGET_MS = 750;
+const MIGRATION_PROOF_BUDGET_MS = 150;
 
 /** Creation ownership and its initial accepted snapshot survive delayed local publication. */
 export interface CreatedRemote {
@@ -101,6 +107,9 @@ export class SyncOutbox {
   private readonly client: AdoClient;
   private readonly observer: SyncObserver | undefined;
   private readonly patches = new Map<string, Map<string, TrackedPatch>>();
+  private migrationAttempts = 0;
+  private migrationElapsed = 0;
+  private migrationProofElapsed = 0;
   /** Bind the existing real Azure client and tracker to one attributable caller. */
   constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk: ReturnType<typeof loadResolutionSdk> = loadResolutionSdk()) {
     this.sdk = sdk;
@@ -181,15 +190,16 @@ export class SyncOutbox {
   private patchName(intent: Intent): string { return resolutionDigest([intent.scope, intent.item, "patch", intent.key]); }
 
   /** Serialize active and archived names with the same lease used by dispatch. */
-  private async intentLease(name: string, settings: Awaited<ReturnType<typeof this.sdk.readSettings>>): Promise<LockLease> {
+  private async intentLease(name: string, settings: PmSettings, legacy = false): Promise<LockLease> {
     return this.sdk.acquireLockLease(this.pmRoot, `ado-outbox-${name}`, settings.locks.ttl_seconds,
-      this.author, false, settings.governance.force_required_for_stale_lock, settings.locks.wait_ms);
+      this.author, false, settings.governance.force_required_for_stale_lock, legacy ? 0 : settings.locks.wait_ms,
+      legacy ? { maxWaitMs: 0 } : undefined);
   }
 
   /** Keep selected PATCH records available for settlement after durable base publication. */
-  private trackPatch(name: string, intent: Intent) {
+  private trackPatch(name: string, intent: Intent, legacy: boolean) {
     const byName = this.patches.get(intent.item) ?? new Map<string, TrackedPatch>();
-    const tracked: TrackedPatch = { intent };
+    const tracked: TrackedPatch = { intent, legacy };
     byName.set(name, tracked);
     this.patches.set(intent.item, byName);
     return tracked;
@@ -202,8 +212,25 @@ export class SyncOutbox {
   }
 
   /** Read the revision which can contain this request, including the accepted graph. */
-  private async patchRevision(intent: Intent): Promise<AdoWorkItem> {
-    return await this.client.request("GET", `/_apis/wit/workitems/${intent.remote}/revisions/${intent.revision + 1}?api-version=7.1&$expand=relations`) as AdoWorkItem;
+  private async patchRevision(intent: Intent, signal?: AbortSignal): Promise<AdoWorkItem> {
+    return await this.client.request("GET", `/_apis/wit/workitems/${intent.remote}/revisions/${intent.revision + 1}?api-version=7.1&$expand=relations`,
+      undefined, undefined, signal) as AdoWorkItem;
+  }
+
+  /** Keep optional historical probes from exhausting the local archive allowance. */
+  private async settlementProof({ intent, accepted, legacy }: TrackedPatch): Promise<AdoWorkItem | undefined> {
+    if (accepted !== undefined) return accepted;
+    if (this.acceptedPatch(intent, intent.response)) return intent.response;
+    if (!legacy) return this.patchRevision(intent);
+    const remaining = Math.min(MIGRATION_PROOF_BUDGET_MS - this.migrationProofElapsed, MIGRATION_BUDGET_MS - this.migrationElapsed);
+    if (remaining <= 0) return undefined;
+    const started = performance.now();
+    const signal = AbortSignal.timeout(Math.ceil(remaining));
+    try { return await this.patchRevision(intent, signal); }
+    catch (error) {
+      if (!signal.aborted) throw error;
+      return undefined;
+    } finally { this.migrationProofElapsed += performance.now() - started; }
   }
 
   /** Archive only when every requested scalar and the complete patched relation set have durable witnesses. */
@@ -213,27 +240,41 @@ export class SyncOutbox {
     const revisions = readBaseRevisions(base);
     const fields = baseFields(base);
     const byReference = new Map(Object.entries(ADO_FIELD_MAP).map(([field, reference]) => [reference, field]));
-    const settings = await this.sdk.readSettings(this.pmRoot);
-    for (const [name, { intent, accepted }] of patches) {
-      if (intent.remote !== remote || intent.state !== "observed" && intent.state !== "dispatched") continue;
-      const keys = Object.keys(intent.fields).map((reference) => byReference.get(reference));
-      if (intent.relations.length) keys.push("relations");
-      if (!keys.length || keys.some((key) => key === undefined || !fields.includes(key) || (revisions[key] ?? 0) <= intent.revision)) continue;
-      this.validate(intent, item, "patch");
-      if (name !== this.patchName(intent)) {
-        throw new CommandError("Azure outbox PATCH has an invalid filename; preserve it and inspect recovery", EXIT_CODE.conflict);
+    let settings: PmSettings | undefined;
+    for (const [name, tracked] of patches) {
+      const { intent, legacy } = tracked;
+      if (legacy && (this.migrationAttempts >= MIGRATION_MAX_RECORDS || this.migrationElapsed >= MIGRATION_BUDGET_MS)) continue;
+      const started = performance.now();
+      try {
+        if (intent.remote !== remote || intent.state !== "observed" && intent.state !== "dispatched") continue;
+        const keys = Object.keys(intent.fields).map((reference) => byReference.get(reference));
+        if (intent.relations.length) keys.push("relations");
+        if (!keys.length || keys.some((key) => key === undefined || !fields.includes(key) || (revisions[key] ?? 0) <= intent.revision)) continue;
+        this.validate(intent, item, "patch");
+        if (name !== this.patchName(intent)) {
+          throw new CommandError("Azure outbox PATCH has an invalid filename; preserve it and inspect recovery", EXIT_CODE.conflict);
+        }
+        const response = await this.settlementProof(tracked);
+        if (!this.acceptedPatch(intent, response)) continue;
+        settings ??= await this.sdk.readSettings(this.pmRoot);
+        if (legacy) {
+          if (this.migrationElapsed + performance.now() - started >= MIGRATION_BUDGET_MS) continue;
+          this.migrationAttempts++;
+        }
+        await this.archivePatch(name, intent, response, settings, legacy);
+        patches.delete(name);
+      } catch (error) {
+        if (!(legacy && error instanceof this.sdk.PmCliError && error.code === "lock_conflict")) throw error;
+      } finally {
+        if (legacy) this.migrationElapsed += performance.now() - started;
       }
-      const response = accepted ?? (this.acceptedPatch(intent, intent.response) ? intent.response : await this.patchRevision(intent));
-      if (!this.acceptedPatch(intent, response)) continue;
-      await this.archivePatch(name, intent, response, settings);
-      patches.delete(name);
     }
   }
 
   /** Publish the exact accepted snapshot before removing its active name; a retry can finish either step. */
-  private async archivePatch(name: string, intent: Intent, response: AdoWorkItem, settings: Awaited<ReturnType<typeof this.sdk.readSettings>>): Promise<void> {
+  private async archivePatch(name: string, intent: Intent, response: AdoWorkItem, settings: PmSettings, legacy: boolean): Promise<void> {
     const { item } = intent;
-    const lease = await this.intentLease(name, settings);
+    const lease = await this.intentLease(name, settings, legacy);
     try {
       const active = join(await this.journalDirectory(), `${name}.json`);
       const current = await this.readIntent(active);
@@ -283,7 +324,7 @@ export class SyncOutbox {
         await this.save(path, intent, lease);
       }
       this.validate(intent, initial.item, initial.operation);
-      if (intent.operation === "patch") this.trackPatch(name, intent);
+      if (intent.operation === "patch") this.trackPatch(name, intent, false);
       const active = intent;
       const persist = () => this.save(path, active, lease);
       /** Only an undispatched or durably rejected plan may be replaced by corrected input. */
@@ -384,7 +425,7 @@ export class SyncOutbox {
       const local = localById.get(intent.item);
       const current = remoteById.get(intent.remote);
       if (local === undefined || current === undefined || local.ado_id !== intent.remote || current.rev <= intent.revision) continue;
-      const tracked = this.trackPatch(name, intent);
+      const tracked = this.trackPatch(name, intent, true);
       if (local.ado_rev !== undefined && (!Number.isSafeInteger(local.ado_rev) || Number(local.ado_rev) > intent.revision) ||
           intent.base === null || intent.state === "prepared" || intent.state === "rejected") continue;
       this.validate(intent, local.id, "patch");

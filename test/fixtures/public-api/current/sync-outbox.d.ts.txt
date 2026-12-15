@@ -45,6 +45,9 @@ export declare class SyncOutbox {
     private readonly client;
     private readonly observer;
     private readonly patches;
+    private migrationAttempts;
+    private migrationElapsed;
+    private migrationProofElapsed;
     /** Bind the existing real Azure client and tracker to one attributable caller. */
     constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk?: ReturnType<typeof loadResolutionSdk>);
     private readonly project;
@@ -74,6 +77,8 @@ export declare class SyncOutbox {
     private acceptedPatch;
     /** Read the revision which can contain this request, including the accepted graph. */
     private patchRevision;
+    /** Keep optional historical probes from exhausting the local archive allowance. */
+    private settlementProof;
     /** Archive only when every requested scalar and the complete patched relation set have durable witnesses. */
     settlePatches(item: string, remote: number, base: Values | undefined): Promise<void>;
     /** Publish the exact accepted snapshot before removing its active name; a retry can finish either step. */

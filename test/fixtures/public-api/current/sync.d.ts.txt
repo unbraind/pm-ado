@@ -159,7 +159,7 @@ export interface OwnedEffect {
 /** Choose each key from its witnessed base or the latest proof for that exact owned field. */
 export declare function mergeSyncValues(local: Values, remote: Values, base: Values | undefined, effect?: OwnedEffect | readonly OwnedEffect[], normalization?: ValueNormalization): Record<string, "equal" | "local" | "remote" | "conflict">;
 /** Execute the real REST transport; failures are converted to stable command receipts. */
-export declare function transport(method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>): Promise<{
+export declare function transport(method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<{
     status: number;
     body: string;
 }>;

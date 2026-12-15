@@ -276,8 +276,8 @@ function revisionConflict(entry, error, config, identities, states, normalizatio
             .map((key) => [key, { local: local[key], remote: remote[key] ?? null }])) };
 }
 /** Execute the real REST transport; failures are converted to stable command receipts. */
-export async function transport(method, url, body, headers) {
-    const response = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(30_000) });
+export async function transport(method, url, body, headers, signal = AbortSignal.timeout(30_000)) {
+    const response = await fetch(url, { method, headers, body, signal });
     return { status: response.status, body: await response.text() };
 }
 /** Build and apply one command plan using only the host-bound SDK client. */
@@ -309,14 +309,14 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
         if (mode === "export" && ["wiql", "area-path", "iteration-path"].some((name) => option(ctx.options, name) !== undefined)) {
             throw new CommandError("WIQL, area and iteration filters apply to import/sync only");
         }
-        const client = new AdoClient(config, async (method, url, body, headers) => {
+        const client = new AdoClient(config, async (method, url, body, headers, signal) => {
             const operation = `${method} ${new URL(url).pathname}`;
             // Create dispatch has its own observer, after the intent is durable.
             const create = method === "POST" && url.includes("/workitems/$");
             if (!create)
                 await observer?.({ boundary: "remote", phase: "before", operation });
             try {
-                return await transport(method, url, body, headers);
+                return await transport(method, url, body, headers, signal);
             }
             finally {
                 if (!create)

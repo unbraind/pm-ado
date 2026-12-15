@@ -134,8 +134,14 @@ Exact retries find the original response by its stable key, including after
 restart. Prepared or ambiguous requests without acceptance and partially
 witnessed requests keep their active records.
 
-The first applying command that visits a linked item's legacy journal can
-settle its eligible records. Later planning enumerates the active journal.
+Each applying command migrates up to 32 eligible legacy PATCH records across
+all selected items within a 750 ms migration allowance. The command checks
+the remaining time before starting each move and lets an in-flight filesystem
+operation finish safely. Optional historical proof reads share a 150 ms deadline
+within that allowance, and legacy migration tries the original intent lease
+without waiting for a peer. Deferred records remain active for the next command.
+New PATCHes use their normal settlement path. Planning enumerates the active
+journal as the backlog drains.
 A dry run reads that journal and leaves migration to applying commands.
 Its JSON and TOON receipts use the same planning path. Settlement bounds
 planning work as settled PATCHes accumulate. The archive retains the accepted
@@ -146,7 +152,9 @@ From a repository checkout, build with `npm run build` then run
 records independently on disposable non-Git trackers and reports the first
 applying sync and medians of five subsequent previews and three applying
 syncs. Pass `--archived` to seed already-migrated PATCHes when measuring
-steady-state commands.
+steady-state commands. Pass `--migration` for first-apply timings at 1,000,
+2,500 and 5,000 settled PATCHes and the active and archived counts after
+one command.
 
 Provider API references: [create](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/create?view=azure-devops-rest-7.1)
 and [revision lookup](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/revisions/get?view=azure-devops-rest-7.1).

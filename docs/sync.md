@@ -163,7 +163,8 @@ for the dispatch-ambiguity boundary and fault matrix.
 
 Settled PATCH intents move out of the active journal after read-back agreement
 covers every field and the complete patched relation set. Exact retries still
-use their original accepted response.
+use their original accepted response. Applying commands migrate eligible
+legacy records in bounded batches.
 
 ## Preview and conflict receipts
 

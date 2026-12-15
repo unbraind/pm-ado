@@ -1,14 +1,14 @@
 id: pm-ado-github-5532dc4b9a65-192
-title: Run the long model matrices only in CI Deep so quick CI test jobs finish in about 6 of their 30 minutes
-description: "GH issue #192: https://github.com/unbraind/pm-ado/issues/192 · author @unbraind · created 2026-12-15T03:46:27Z · updated 2026-12-15T08:11:45Z"
+title: Quick CI test job takes up to 28 of its 30 minutes and timed out on release PR #191
+description: "GH issue #192: https://github.com/unbraind/pm-ado/issues/192 · author @unbraind · state reason completed · created 2026-12-15T03:46:27Z · updated 2026-12-15T12:26:48Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#192","github_author:unbraind"
 created_at: "2026-12-15T03:46:27Z"
-updated_at: "2026-12-15T12:27:31.589Z"
-closed_at: "2026-12-15T12:27:06.797Z"
-completed_at: "2026-12-15T12:27:06.797Z"
+updated_at: "2026-12-15T20:22:19.831Z"
+closed_at: "2026-12-15T12:26:48Z"
+completed_at: "2026-12-15T12:26:48Z"
 author: pm-github
 resolution: Implemented and merged in #195 (9730063).
 expected_result: The change described by this item is on main.
@@ -37,15 +37,15 @@ docs[3]{path,scope}:
   docs/ci-tiers.md,project
   docs/node26-ci-timeout.md,project
   docs/statement-coverage.md,project
-close_reason: "Delivered by #195 \"Restore headroom in quick CI and CI Deep\" (merged as 9730063). Checks successful at the PR head 6b64ee1: CodeQL, codeql, quick-release-windows, test (22), test (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-15T12:26:48Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-15T12:26:48Z"
+github_closed_at: "2026-12-15T12:26:48Z"
 github_created_at: "2026-12-15T03:46:27Z"
 github_link_only: false
 github_number: 192
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-15T08:11:45Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-15T12:26:48Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/192"
-body: "The quick CI `test` job has `timeout-minutes: 30` (`.github/workflows/ci.yml`), but on GitHub-hosted runners it now takes 15 to 28 minutes:\n\n| Run | test (22) | test (26) |\n|---|---:|---:|\n| 49430466581 | 19 min | 18 min |\n| 49433365139 | 19 min | 19 min |\n| 49439020554 | 28 min | 22 min |\n| 49443477004 | 17 min | 15 min |\n| 49453031731 | 19 min | 18 min |\n\nOn release PR #191 (run 49449346654), `test (22)` hit the limit at 30 minutes and GitHub cancelled it. `test (26)` passed. A rerun was needed before the release could merge. Each feature PR adds tests, so the margin keeps shrinking, and a timeout on the release PR delays that day's publication.\n\nExpected: the quick job finishes with clear headroom (for example under 60% of its limit), and a slow runner does not cancel a release PR.\n\nOptions to evaluate, in order of preference:\n1. Find what dominates the quick job's time (per-file durations from the test reporter) and move the slowest model or stress tests to CI Deep, where the seeded corpora already run.\n2. Shard the quick suite across two jobs per Node version.\n3. Raise the limit only as a stop-gap, with a stated budget and a check that fails CI when the job takes longer than that budget, so the drift stays visible."
+body: "The quick CI `test` job has `timeout-minutes: 30` (`.github/workflows/ci.yml`), but on GitHub-hosted runners it now takes 15 to 28 minutes:\n\n| Run | test (22) | test (26) |\n|---|---:|---:|\n| 49430466581 | 19 min | 18 min |\n| 49433365139 | 19 min | 19 min |\n| 49439020554 | 28 min | 22 min |\n| 49443477004 | 17 min | 15 min |\n| 49453031731 | 19 min | 18 min |\n\nOn release PR #191 (run 49449346654), `test (22)` hit the limit at 30 minutes and GitHub cancelled it. `test (26)` passed. A rerun was needed before the release could merge. Each feature PR adds tests, so the margin keeps shrinking, and a timeout on the release PR delays that day's publication.\n\nExpected: the quick job finishes with clear headroom (for example under 60% of its limit), and a slow runner does not cancel a release PR.\n\nOptions to evaluate, in order of preference:\n1. Find what dominates the quick job's time (per-file durations from the test reporter) and move the slowest model or stress tests to CI Deep, where the seeded corpora already run.\n2. Shard the quick suite across two jobs per Node version.\n3. Raise the limit only as a stop-gap, with a stated budget and a check that fails CI when the job takes longer than that budget, so the drift stays visible.\n\n\n---\n\n### GitHub comments (3)\n\n> **@coderabbitai[bot]** (2026-12-15T03:46:45Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-ado#117 - ci: run the hosted Node 26 quick job once (ci:quick) instead of the two-pass coverage release gate that exceeds 30 minutes [merged]\n> unbraind/pm-ado#126 - Use quick model depth for both Daily Release checks [merged]\n> unbraind/pm-ado#113 - ci: split quick PR checks from full local deep validation [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n> **@unbraind** (2026-12-15T08:11:45Z)\n>\n> The same squeeze shows in CI Deep. On #188 (d169c68, run 49479889745), Node 22 Bun took **99 of its 120 minutes**, against 67 minutes on main after #186. The other three jobs took 61–68 minutes. #188 adds batched-migration and recovery tests to the seeded models. When this issue is worked, measure both workflows after #188 merges, and keep the Deep jobs under about 75% of their limit as well.\n\n> **@unbraind** (2026-12-15T12:26:47Z)\n>\n> Fixed by #195. Quick CI now skips only the named Deep matrices and seeded-model tests, which every CI Deep leg still runs. The Istanbul pass runs in parallel within the coverage gate's worker queue, with `NODE_V8_COVERAGE` removed inside that worker. Measured on GitHub-hosted runners:\n> \n> | Job | Before | After | Limit |\n> |---|---:|---:|---:|\n> | Quick test (22) | 27m25s (and the 30-minute timeout on release PR #191) | 6m09s | 30 min |\n> | Quick test (26) | 20m29s | 6m21s | 30 min |\n> | Deep 22 / Bun | 99 min on #188 | 53 min | 120 min |\n> | Deep 22 / npm | 61–64 min | 59 min | 120 min |\n> | Deep 26 / npm | 52–65 min | 58 min | 120 min |\n> | Deep 26 / Bun | 68 min | 64 min | 120 min |\n> \n> Run [49526005599](https://github.com/unbraind/pm-ado/actions/runs/49526005599) passed all four Deep jobs. No test, seed or sequence count was dropped, and all four coverage thresholds are unchanged."

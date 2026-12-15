@@ -1,15 +1,16 @@
 id: pm-ado-github-5532dc4b9a65-184
-title: Run each seeded sync model once in the CI Deep coverage gate so every matrix job finishes inside its limit
-description: "GH issue #184: https://github.com/unbraind/pm-ado/issues/184 · author @unbraind · created 2026-12-14T20:29:34Z · updated 2026-12-14T20:31:56Z"
+title: "CI Deep never completes: the suite runs twice and two seeded model tests take about 30 minutes per pass"
+description: "GH issue #184: https://github.com/unbraind/pm-ado/issues/184 · author @unbraind · state reason completed · created 2026-12-14T20:29:34Z · updated 2026-12-15T01:16:25Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#184","github_author:unbraind"
 created_at: "2026-12-14T20:29:34Z"
-updated_at: "2026-12-15T04:23:23.291Z"
-closed_at: "2026-12-15T01:17:10.675Z"
-completed_at: "2026-12-15T01:17:10.675Z"
+updated_at: "2026-12-15T20:22:19.532Z"
+closed_at: "2026-12-15T01:16:25Z"
+completed_at: "2026-12-15T01:16:25Z"
 author: pm-github
+release: v2026.12.14
 repro_steps: "Run CI Deep on GitHub-hosted runners: coverage-gate runs the whole suite twice (V8, then Istanbul), and the two seeded sync models take about 30 minutes per pass, so three of four jobs hit the 120-minute limit."
 resolution: "Merged in #186 (129bbb5): each seeded sync model now runs once in its own V8 worker and Istanbul covers the remaining tests, so the models no longer run twice. Thresholds and sequence counts are unchanged."
 expected_result: "All four CI Deep matrix jobs (Node 22 and 26, npm and Bun) finish inside the 120-minute job limit on GitHub-hosted runners, with coverage thresholds and the 500/512 seeded sequence counts unchanged."
@@ -35,15 +36,15 @@ docs[4]{path,scope}:
   docs/node26-ci-timeout.md,project
   docs/statement-coverage.md,project
   README.md,project
-close_reason: "Delivered by #186 \"Run seeded coverage models once in separate V8 workers\" (merged as 129bbb5). Checks successful at the PR head 45ea6a1: CodeQL, codeql, quick-release-windows, test (22), test (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-15T01:16:25Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-15T01:16:25Z"
+github_closed_at: "2026-12-15T01:16:25Z"
 github_created_at: "2026-12-14T20:29:34Z"
 github_link_only: false
 github_number: 184
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-14T20:31:56Z"
+github_release: v2026.12.14
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-15T01:16:25Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/184"
-body: "CI Deep has never completed on pm-ado. While it ran on the local `pm-local` pool, its jobs waited 24 hours in the queue and were cancelled, or were superseded by the next run. On 2026-12-14 its Deep tier moved to GitHub-hosted runners. The first hosted run, [49360381299](https://github.com/unbraind/pm-ado/actions/runs/49360381299), still did not finish:\n\n| Job | Result |\n| --- | --- |\n| deep (26, npm) | success after 84 minutes |\n| deep (22, npm) | cancelled at the 2-hour `timeout-minutes` limit |\n| deep (22, bun) | cancelled at the 2-hour limit |\n| deep (26, bun) | cancelled at the 2-hour limit |\n\n### Where the time goes\n\nThese figures come from the passing deep (26, npm) job.\n\n- `npm run release:check` reaches `coverage-gate`, and the full suite then runs **twice**: once from 18:28 to 19:13 and again from 19:13 to 19:51.\n- Two seeded model tests dominate each pass:\n  - \"round-3 model: 512 two-sided sequences preserve edits and witness every base advance\" takes **1,499 s and 1,252 s**.\n  - \"500 seeded import/export/sync sequences preserve every owned field, relationships and older replay refusals\" takes **449 s and 368 s**.\n- The next slowest test is \"packed npm-global, bun-global, npx, bunx, local-bin and copied-extension commands work without git\", at 128 s and 104 s.\n\nBun and Node 22 run slower and cross the limit.\n\n### Request\n\nMake the Deep tier finish well inside its limit on a GitHub-hosted runner without weakening what it proves:\n\n1. Find out why the suite runs twice under `coverage-gate`. If one pass is redundant, run it once and keep the coverage thresholds and report.\n2. Keep the seeded model tests at full depth in Deep, but make their cost explicit. For example, give them their own shard or matrix leg, or check that the iteration count, not per-iteration setup, is what costs the time.\n3. Do not just raise `timeout-minutes` unless 1 and 2 leave a measured need, and record that measurement if so.\n\n### Acceptance\n\n- A CI Deep run dispatched on the fix branch completes all four matrix jobs on GitHub-hosted runners, each with margin under its limit.\n- Each job's duration is recorded before and after the change.\n- Coverage thresholds, seeded iteration counts and tested behaviors are unchanged, or each change is justified."
+body: "CI Deep has never completed on pm-ado. While it ran on the local `pm-local` pool, its jobs waited 24 hours in the queue and were cancelled, or were superseded by the next run. On 2026-12-14 its Deep tier moved to GitHub-hosted runners. The first hosted run, [49360381299](https://github.com/unbraind/pm-ado/actions/runs/49360381299), still did not finish:\n\n| Job | Result |\n| --- | --- |\n| deep (26, npm) | success after 84 minutes |\n| deep (22, npm) | cancelled at the 2-hour `timeout-minutes` limit |\n| deep (22, bun) | cancelled at the 2-hour limit |\n| deep (26, bun) | cancelled at the 2-hour limit |\n\n### Where the time goes\n\nThese figures come from the passing deep (26, npm) job.\n\n- `npm run release:check` reaches `coverage-gate`, and the full suite then runs **twice**: once from 18:28 to 19:13 and again from 19:13 to 19:51.\n- Two seeded model tests dominate each pass:\n  - \"round-3 model: 512 two-sided sequences preserve edits and witness every base advance\" takes **1,499 s and 1,252 s**.\n  - \"500 seeded import/export/sync sequences preserve every owned field, relationships and older replay refusals\" takes **449 s and 368 s**.\n- The next slowest test is \"packed npm-global, bun-global, npx, bunx, local-bin and copied-extension commands work without git\", at 128 s and 104 s.\n\nBun and Node 22 run slower and cross the limit.\n\n### Request\n\nMake the Deep tier finish well inside its limit on a GitHub-hosted runner without weakening what it proves:\n\n1. Find out why the suite runs twice under `coverage-gate`. If one pass is redundant, run it once and keep the coverage thresholds and report.\n2. Keep the seeded model tests at full depth in Deep, but make their cost explicit. For example, give them their own shard or matrix leg, or check that the iteration count, not per-iteration setup, is what costs the time.\n3. Do not just raise `timeout-minutes` unless 1 and 2 leave a measured need, and record that measurement if so.\n\n### Acceptance\n\n- A CI Deep run dispatched on the fix branch completes all four matrix jobs on GitHub-hosted runners, each with margin under its limit.\n- Each job's duration is recorded before and after the change.\n- Coverage thresholds, seeded iteration counts and tested behaviors are unchanged, or each change is justified.\n\n\n---\n\n### GitHub comments (2)\n\n> **@unbraind** (2026-12-14T20:31:56Z)\n>\n> Static follow-up on the exact hosted run revision `520c5da15a25be0b14f98c3f326afca69dfd6518`: this is not two invocations of `release:check`. The [first process](https://github.com/unbraind/pm-ado/blob/520c5da15a25be0b14f98c3f326afca69dfd6518/scripts/coverage-gate.ts#L465-L481) uses Node/V8 for lines, branches and functions. After it passes, the [second process](https://github.com/unbraind/pm-ado/blob/520c5da15a25be0b14f98c3f326afca69dfd6518/scripts/coverage-gate.ts#L552-L563) uses Istanbul for statements, with the same test selection. The [manifest](https://github.com/unbraind/pm-ado/blob/520c5da15a25be0b14f98c3f326afca69dfd6518/package.json#L139) sets all four thresholds to 100%, so dropping either process would remove a check. For a one-pass replacement, compare the measured source/denominator and all four results against both current reports, and make sure a fixture with an uncovered statement still fails. If the reporters cannot be combined with equivalent results, try parallel lanes or sharding before reducing seeded iterations. This is source evidence, not a measured replacement.\n\n> **@unbraind** (2026-12-15T01:16:24Z)\n>\n> Fixed by #186 (merged). The coverage gate ran the whole suite twice, once for V8 and once for Istanbul. Each seeded model now runs once in its own V8 worker, and Istanbul covers the rest. Thresholds and the 500/512 sequence counts are unchanged. CI Deep on GitHub-hosted runners: before ([49360381299](https://github.com/unbraind/pm-ado/actions/runs/49360381299)) Node 26 npm passed in 84 min and the other three timed out at 120 min. After ([49403325819](https://github.com/unbraind/pm-ado/actions/runs/49403325819)) all four passed: Node 26 Bun 39 min, Node 26 npm 44 min, Node 22 npm 48 min, Node 22 Bun 67 min."

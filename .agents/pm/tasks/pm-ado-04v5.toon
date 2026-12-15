@@ -6,8 +6,8 @@ status: closed
 priority: 2
 tags[4]: "gh:unbraind/pm-ado#185",journal,performance,sync
 created_at: "2026-11-01T00:03:04.186Z"
-updated_at: "2026-12-15T08:48:30.301Z"
-closed_at: "2026-12-15T08:48:30.279Z"
+updated_at: "2026-12-15T20:22:19.666Z"
+closed_at: "2026-12-15T08:47:12Z"
 completed_at: "2026-12-15T08:48:30.279Z"
 author: claude-orchestrator
 acceptance_criteria: Archive or prune only after durable per-key agreement witnesses settle every scalar and relation written by the intent; unrelated divergent keys and global ado_rev do not prevent settlement. Keep all proof still needed by any key. Crash tests at every journal and publication boundary preserve recovery evidence. Recovery cost is bounded by unsettled intents.
@@ -85,5 +85,14 @@ docs[2]{path,scope}:
   docs/sync-recovery.md,project
   docs/sync.md,project
 close_reason: "Delivered by #188 \"Bound Azure PATCH outbox recovery after settlement\" (merged as 4750a47). Checks successful at the PR head 6012fe9: CodeQL, codeql, quick-release-windows, test (22), test (26)."
+github_close_reason: "Closed on GitHub as completed on 2026-12-15T08:47:12Z; closing PR https://github.com/unbraind/pm-ado/pull/188 (\"Bound Azure PATCH outbox recovery after settlement\")"
+github_closed_at: "2026-12-15T08:47:12Z"
+github_created_at: "2026-12-14T20:44:25Z"
+github_link_only: false
+github_number: 185
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-15T08:47:12Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/185"
 body: ""

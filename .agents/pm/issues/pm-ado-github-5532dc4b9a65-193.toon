@@ -1,14 +1,14 @@
 id: pm-ado-github-5532dc4b9a65-193
 title: "Follow-ups from #188: witnessed-PATCH history reads, stable replay snapshot, recovery doc wording, test watchdog"
-description: "GH issue #193: https://github.com/unbraind/pm-ado/issues/193 · author @unbraind · created 2026-12-15T08:46:02Z · updated 2026-12-15T08:46:02Z"
+description: "GH issue #193: https://github.com/unbraind/pm-ado/issues/193 · author @unbraind · state reason completed · created 2026-12-15T08:46:02Z · updated 2026-12-15T14:20:46Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#193","github_author:unbraind"
 created_at: "2026-12-15T08:46:02Z"
-updated_at: "2026-12-15T14:21:10.440Z"
-closed_at: "2026-12-15T14:21:10.408Z"
-completed_at: "2026-12-15T14:21:10.408Z"
+updated_at: "2026-12-15T20:22:19.989Z"
+closed_at: "2026-12-15T14:20:46Z"
+completed_at: "2026-12-15T14:20:46Z"
 author: pm-github
 resolution: Implemented and merged in #199 (1d8c502).
 expected_result: The change described by this item is on main.
@@ -36,15 +36,15 @@ docs[3]{path,scope}:
   docs/ci-tiers.md,project
   docs/sync-recovery.md,project
   docs/sync.md,project
-close_reason: "Delivered by #199 \"Preserve Azure PATCH replay and defer witnessed history reads\" (merged as 1d8c502). Checks successful at the PR head bfd9e6f: CodeQL, codeql, quick-release-windows, test (22), test (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-15T14:20:46Z; closing PR https://github.com/unbraind/pm-ado/pull/199 (\"Preserve Azure PATCH replay and defer witnessed history reads\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-15T14:20:46Z; closing PR https://github.com/unbraind/pm-ado/pull/199 (\"Preserve Azure PATCH replay and defer witnessed history reads\")"
+github_closed_at: "2026-12-15T14:20:46Z"
 github_created_at: "2026-12-15T08:46:02Z"
 github_link_only: false
 github_number: 193
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-15T08:46:02Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-15T14:20:46Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/193"
 body: "Follow-ups from the CodeRabbit full review of #188 (bounded outbox recovery, head 6012fe9). None loses data or duplicates a write. #188 passed CI Deep on every leg (run 49479889745), so these were split out rather than holding the PR.\n\n**Correctness of docs**\n1. `docs/ci-tiers.md:37`: the PR Node 26 row says \"quick coverage\", but the coverage row says PR CI runs no coverage, and `ci:quick` runs `npm test` without it. Change it to \"quick\".\n2. `docs/sync-recovery.md:132`: the doc promises that the next applying command completes an interrupted archive move. If planning still needs a history read (for example, an unrelated field holds `ado_rev` at the PATCH's asserted revision) and that read fails with 503, the command exits before it validates the archive. Both copies remain. Say that a later applying command completes the removal once the item reaches settlement and the intent lease is free.\n\n**Behaviour**\n3. Planning still reads history for fully witnessed legacy PATCHes (`docs/sync-recovery.md:149`, `recoverEffects`). It fetches the revision after each active PATCH whose remote revision has advanced past the intent while `ado_rev` has not, without checking witnesses. That is one GET per such record per command, outside the 32-record cap and the 150 ms proof allowance. Skip the planning proof read when every written key, including relations, has a witness newer than the intent revision, and leave that proof to settlement.\n4. Exact replay can return two different snapshots (`docs/sync.md:166`, test near `test/sync.test.ts:2358`). While the active file exists, replay returns the immediate PATCH response. After archival it returns the historical revision used as proof. Neither path re-sends the PATCH, but the replayed response should be stable. Store the original response separately from the proof. If no immediate response was recorded, replay the proven historical response.\n\n**Tests and measurement**\n5. `test/sync.test.ts:2255`: the 1,500 ms watchdog starts before lease acquisition and command setup. On a loaded runner, `delayed` can already have resolved when the revision hook runs, and the test then fails although the deadline works. Arm the watchdog inside `beforeRevision`, clear it in cleanup, and keep it longer than the request deadline.\n6. `scripts/benchmark-sync-outbox.ts:54`: the benchmark sets `ado_rev` newer than every accepted legacy request, so planning never takes the history-read path in item 3. Add a paired case with the same PATCH count and a durable title witness, but with `ado_rev` held back by an unrelated field. Report historical GET counts alongside timings.\n\nItems 3 and 6 belong together: measure first, then remove the reads."

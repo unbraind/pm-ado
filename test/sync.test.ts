@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile, fork } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import fs from "node:fs/promises";
 import { createServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import type * as Package from "../index.ts";
 import type * as Sync from "../sync.ts";
@@ -2277,6 +2279,33 @@ test("legacy PATCH migration defers slow proof and contended leases while archiv
   assert.deepEqual(settledIntentFiles(f).map((file) => basename(file)).sort(), [dispatched.name, locked.name, movable.name].sort());
 });
 
+test("legacy PATCH migration carries deferred historical proof into the next command", async (t) => {
+  const { f, local, remote } = await legacyBatchFixture(t);
+  const first = legacyBatchIntent(f, local, remote, 1, "dispatched");
+  const deferred = legacyBatchIntent(f, local, remote, 2, "dispatched");
+  const proven = legacyBatchIntent(f, local, remote, 3, "observed");
+  f.response("2", first.accepted);
+  f.response("3", deferred.accepted);
+  let time = performance.now();
+  const clock = t.mock.method(performance, "now", () => time);
+  try {
+    const result = await f.observed("sync", (event) => {
+      if (event.phase === "after" && event.operation.endsWith("/revisions/2")) time += 200;
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+  } finally { clock.mock.restore(); }
+  assert.deepEqual(intentFiles(f), [deferred.path]);
+  assert.equal(readFileSync(deferred.path, "utf8"), deferred.bytes);
+  assert.equal(f.requests.filter(({ path }) => path.includes("/revisions/3?")).length, 0);
+  assert.deepEqual(settledIntentFiles(f).map((file) => basename(file)).sort(), [first.name, proven.name].sort());
+
+  assert.equal((await f.command("sync")).ok, true);
+  assert.deepEqual(intentFiles(f), []);
+  const archive = settledIntentFiles(f).find((file) => basename(file) === deferred.name)!;
+  assert.deepEqual(JSON.parse(readFileSync(archive, "utf8")).response, deferred.accepted);
+  assert.equal(f.requests.filter(({ method }) => method === "PATCH").length, 0);
+});
+
 test("legacy PATCH migration starts after the directed import publishes agreement", async (t) => {
   const { f, local, remote } = await legacyBatchFixture(t);
   const legacy = legacyBatchIntent(f, local, remote, 1, "dispatched");
@@ -2476,6 +2505,19 @@ test("PATCH archive validates settled copies and keeps active bytes on an archiv
     assert.equal(readFileSync(active, "utf8"), acceptedBytes);
     rmSync(active);
   }
+
+  const archiveDirectory = dirname(archived);
+  const parked = `${archiveDirectory}.parked`;
+  renameSync(archiveDirectory, parked);
+  try {
+    writeFileSync(archiveDirectory, "Obstructed archive");
+    await assert.rejects(outbox(f).patch(local.id, original, plan.fields, plan.relations, plan.base), /real private directory/u);
+    assert.equal(readFileSync(archiveDirectory, "utf8"), "Obstructed archive");
+    assert.deepEqual(intentFiles(f), []);
+  } finally {
+    rmSync(archiveDirectory, { force: true });
+    renameSync(parked, archiveDirectory);
+  }
   writeFileSync(archived, acceptedBytes);
   writeFileSync(active, acceptedBytes);
   assert.equal((await f.command("sync")).ok, true);
@@ -2493,6 +2535,8 @@ test("PATCH archive validates settled copies and keeps active bytes on an archiv
   await peer.recoverEffects([current], [inspected]);
   await peer.settlePatches(local.id, 2, base);
   await peer.settlePatches(local.id, 1, { ...base, ado_base_fields: ["title"] });
+  await peer.settlePatches(local.id, 1, { ...base, ado_agreed_revisions: "{}" });
+  assert.deepEqual(intentFiles(f), [active]);
   assert.equal(readFileSync(active, "utf8"), acceptedBytes);
   renameSync(active, displaced);
   await assert.rejects(peer.settlePatches(local.id, 1, base), /disappeared without an archive/u);
@@ -2508,6 +2552,73 @@ test("PATCH archive validates settled copies and keeps active bytes on an archiv
   assert.equal((await f.command("sync")).ok, true);
   assert.deepEqual(intentFiles(f), [active]);
   assert.deepEqual(settledIntentFiles(f), []);
+});
+
+test("PATCH archival refuses a different valid intent substituted after recovery", async (t) => {
+  const { f, local, remote } = await legacyBatchFixture(t);
+  const original = legacyBatchIntent(f, local, remote, 1, "observed");
+  const replacement = legacyBatchIntent(f, local, remote, 2, "prepared");
+  const base = JSON.parse(String(local.ado_sync_base)) as ReturnType<typeof localValues>;
+  const service = outbox(f);
+  await service.recoverEffects([remote], [local]);
+  renameSync(replacement.path, original.path);
+  await assert.rejects(service.settlePatches(local.id, remote.id, base), /PATCH changed before archival/u);
+  assert.equal(readFileSync(original.path, "utf8"), replacement.bytes);
+  assert.deepEqual(settledIntentFiles(f), []);
+
+  renameSync(original.path, replacement.path);
+  writeFileSync(original.path, original.bytes);
+  await service.settlePatches(local.id, remote.id, base);
+  assert.deepEqual(intentFiles(f), [replacement.path]);
+  assert.equal(readFileSync(replacement.path, "utf8"), replacement.bytes);
+  const [archived] = settledIntentFiles(f);
+  assert.equal(basename(archived!), original.name);
+  assert.deepEqual(JSON.parse(readFileSync(archived!, "utf8")).response, original.accepted);
+  assert.equal(f.requests.filter(({ method }) => method === "PATCH").length, 0);
+});
+
+test("PATCH recovery validates the archive of an active name moved by a peer after listing", async (t) => {
+  for (const corrupt of [false, true]) await t.test(corrupt ? "invalid archive" : "valid archive", async (sub) => {
+    const { f, local, journal, active, archived } = await archivedFixture(sub);
+    const acceptedBytes = readFileSync(archived, "utf8");
+    const archiveBytes = corrupt ? JSON.stringify({ ...JSON.parse(acceptedBytes), state: "dispatched" }) : acceptedBytes;
+    renameSync(archived, active);
+    advanceAzureFields(f, 1, { "Microsoft.VSTS.Common.Priority": 1 });
+    const current = f.items.get(1)!;
+    const inspected = rowForAzure((await f.pm.listAllComplete()).items, 1);
+    const base = JSON.parse(String(inspected.ado_sync_base)) as ReturnType<typeof localValues>;
+    const peer = outbox(f);
+    await peer.recoverEffects([current], [inspected]);
+    const list = fs.readdir;
+    let retiredByPeer = false;
+    const boundary = sub.mock.method(fs, "readdir", async (...args: unknown[]) => {
+      if (args.length !== 1 || args[0] !== journal) return Reflect.apply(list, fs, args);
+      const names = await list(journal);
+      if (names.includes(basename(active))) {
+        await peer.settlePatches(local.id, current.id, base);
+        retiredByPeer = true;
+        if (corrupt) writeFileSync(archived, archiveBytes);
+      }
+      return names;
+    });
+    syncBuiltinESMExports();
+    try {
+      const result = await f.observed("sync", () => {});
+      assert.equal(result.ok, !corrupt, JSON.stringify(result));
+      if (corrupt) {
+        assert.equal(result.code, "ADO_CONFLICT");
+        assert.match(result.error!, /archived PATCH is invalid/u);
+      }
+    } finally {
+      boundary.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(retiredByPeer, true);
+    assert.equal(rowForAzure((await f.pm.listAllComplete()).items, 1).priority, corrupt ? inspected.priority : 1);
+    assert.deepEqual(intentFiles(f), []);
+    assert.equal(readFileSync(archived, "utf8"), archiveBytes);
+    assert.equal(f.requests.filter(({ method }) => method === "PATCH").length, 1);
+  });
 });
 
 test("outbox creation preserves its first key, resolves cached identities and refuses deleted or corrupt evidence", async (t) => {

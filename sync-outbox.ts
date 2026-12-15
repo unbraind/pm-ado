@@ -229,8 +229,8 @@ export class SyncOutbox {
     try { return await this.patchRevision(intent, signal); }
     catch (error) {
       if (!signal.aborted && !(error instanceof CommandError && error.exitCode === EXIT_CODE.remote)) throw error;
-      return undefined;
     } finally { this.migrationProofElapsed += performance.now() - started; }
+    return undefined;
   }
 
   /** Archive only when every requested scalar and the complete patched relation set have durable witnesses. */

@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[4]: "gh:unbraind/pm-ado#185",journal,performance,sync
 created_at: "2026-11-01T00:03:04.186Z"
-updated_at: "2026-12-15T03:41:49.302Z"
+updated_at: "2026-12-15T06:30:09.012Z"
 author: claude-orchestrator
 acceptance_criteria: Archive or prune only after durable per-key agreement witnesses settle every scalar and relation written by the intent; unrelated divergent keys and global ado_rev do not prevent settlement. Keep all proof still needed by any key. Crash tests at every journal and publication boundary preserve recovery evidence. Recovery cost is bounded by unsettled intents.
-comments[21]{created_at,author,text}:
+comments[26]{created_at,author,text}:
   "2026-11-02T00:27:12.542Z",codex-sol,"PR46 review clarification: updated the active description against pinned SDK 2026.10.27 and current code. Earlier comments/history remain historical evidence and do not describe the current safety policy."
   "2026-12-15T01:28:26.222Z",codex-agent,"Issue #185 points to this existing task. The current planner reads every active journal JSON before filtering; first capture a command-level baseline, then exercise durable per-key settlement, archived exact replay, and crash/peer rows on non-Git trackers."
   "2026-12-15T01:28:27.530Z",codex-agent,"Baseline, scripts/benchmark-sync-outbox.ts (settled/unresolved counts; first apply and five-preview median in ms): 10/10 1383/21; 100/10 1535/44; 1000/10 5274/262; 5000/10 23272/1286; 10/100 1898/37; 10/1000 12767/407; 10/5000 26786/1521. Legacy file populations held on a scratch non-Git tracker; timing excludes seeding. Archive only a proven PATCH covered by durable per-key agreement, keep exact replay at the original key, and leave dry-run read-only."
@@ -31,6 +31,11 @@ comments[21]{created_at,author,text}:
   "2026-12-15T03:08:22.313Z",codex-agent,"All four Deep jobs on 039d0c2 passed 1766 tests, including the 512-sequence and 500-sequence models, then failed solely at 99.82 percent V8 branch coverage overall. Local linked regressions passed 10/10, the PATCH settlement and legacy archive matrix passed 29/29, and the same targeted regression set passed 10/10 on Node 22. Typecheck, lint, build, test compilation, duplication and docstrings passed. The previous upgrade timings remain applicable because this round preserves migration behavior."
   "2026-12-15T03:10:33.338Z",codex-agent,"Packed npm/Bun consumer and public API checks passed 17/17 with the rebuilt output. The original issue regression, bounded migration, and coverage-only follow-up all pass their local targeted gates. The item returns to open for exact-head CI verification."
   "2026-12-15T03:41:49.301Z",codex-agent,"Thirty-minute CI snapshot for pushed head 290301853c79dc4658c1275e4cef1c6d769b1346. Deep run https://github.com/unbraind/pm-ado/actions/runs/49453026282. deep (22, bun) in_progress https://github.com/unbraind/pm-ado/actions/runs/49453026282/job/152230968417. deep (22, npm) in_progress https://github.com/unbraind/pm-ado/actions/runs/49453026282/job/152230968122. deep (26, bun) in_progress https://github.com/unbraind/pm-ado/actions/runs/49453026282/job/152230968516. deep (26, npm) in_progress https://github.com/unbraind/pm-ado/actions/runs/49453026282/job/152230968378. codeql success https://github.com/unbraind/pm-ado/actions/runs/49453031850/job/152230982537. quick-release-windows success https://github.com/unbraind/pm-ado/actions/runs/49453031731/job/152230982402. test (22) success https://github.com/unbraind/pm-ado/actions/runs/49453031731/job/152230982378. test (26) success https://github.com/unbraind/pm-ado/actions/runs/49453031731/job/152230982133. Local focused V8 checks on the pushed head passed 101 of 101 tests and 288 of 288 branch ranges on each of Node 22 and 26."
+  "2026-12-15T04:19:26.754Z",codex-agent,"Deep run 49453026282 on 2903018 has a Node 22/npm two-sided model failure after 384 completed sequences. Node 26/Bun passed. Reproduce the original seed and capture the interruption boundary before changing settlement. The current Azure client forwards observer failures unchanged, so the proof deadline racing the observer is the leading hypothesis."
+  "2026-12-15T04:21:52.241Z",codex-agent,"Node v22.23.5 proves both before and after the legacy proof GET report false success on 2903018 when the observer throws after the deadline. The Azure client awaits the transport without reclassifying the thrown Error. The old catch treats the elapsed signal as sufficient even when its reason differs. Choose option A: only the request deadline's own reason defers maintenance. A real HTTP error or an interruption surfaces as a command failure while the intent and prior durable agreement stay recoverable. The exact Node 22/npm seeded shard is running in an isolated baseline copy with the same 512-sequence oracle and extra failure context."
+  "2026-12-15T04:28:33.517Z",codex-agent,"Revert proof against 2903018: both deadline interruption rows failed at expected false, actual true on Node 22.23.5. After requiring the abort reason to match, those rows and the updated 503 refusal pass. Node 22 native V8 gate on sync-outbox.ts passed 104/104 targeted tests and 287/287 branch ranges, with 100 percent lines and functions. The linked PM run passed 8/8. Typecheck, lint, build, build:test, duplication and docstrings passed. The fixed full seeded shard is running alongside the baseline shard in separate disposable package copies."
+  "2026-12-15T04:46:56.357Z",codex-agent,"Same-shard local reproduction on 2903018 with Node 22.23.5, PM_TEST_DEPTH=full, PM_TEST_TIME_SCALE=3 and initial seed 0x37a9c521: zero-based sequence 162, current LCG state 4261639866, mode import, observer position 18, remote before GET /organization/Project/_apis/wit/workitems/3/revisions/463. The model threw and the command returned ok true. CI logged 384 completed sequences before the same assertion, and its original assertion omitted the sequence and boundary. The local occurrence is timing-dependent and establishes the exact failing path independently. The three other CI Deep jobs on 2903018 passed."
+  "2026-12-15T06:30:03.137Z",codex-agent,"The fixed Node 22.23.5 seeded model passed the first 448 sequences, covering the full failing interval from the Node 22/npm CI log. The complete unchanged model is still running on the shared host near the Deep job time budget. The crash and settlement matrix passed 29/29 and packed npm/Bun and public API tests passed 17/17. The source change is limited to distinguishing a genuine proof timeout from other failures."
 files[6]{path,scope}:
   index.ts,project
   scripts/benchmark-sync-outbox.ts,project
@@ -38,7 +43,7 @@ files[6]{path,scope}:
   sync.ts,project
   test/packed-install-shapes.test.ts,project
   test/sync.test.ts,project
-tests[3]:
+tests[4]:
   - command: "node --test --test-concurrency=2 --test-name-pattern=\"PATCH settlement matrix|settled PATCH legacy migration|settled PATCH keeps successive|PATCH archive validates\" test/sync.test.ts"
     scope: project
     timeout_seconds: 480
@@ -59,6 +64,14 @@ tests[3]:
     provenance:
       author: codex-agent
       created_at: "2026-12-15T02:59:56.209Z"
+      source_kind: local_mutation
+      source_ref: fix/outbox-recovery-bound-1215
+  - command: "node --test --test-concurrency=2 --test-name-pattern=\"legacy PATCH proof interruption|legacy PATCH migration|a fresh PATCH can settle\" test/sync.test.ts"
+    scope: project
+    timeout_seconds: 180
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-15T04:22:03.105Z"
       source_kind: local_mutation
       source_ref: fix/outbox-recovery-bound-1215
 docs[2]{path,scope}:

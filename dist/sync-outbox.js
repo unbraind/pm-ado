@@ -163,7 +163,8 @@ export class SyncOutbox {
             return await this.patchRevision(intent, signal);
         }
         catch (error) {
-            if (!signal.aborted && !(error instanceof CommandError && error.exitCode === EXIT_CODE.remote))
+            // The deadline can expire while a boundary observer fails independently.
+            if (!signal.aborted || error !== signal.reason)
                 throw error;
         }
         finally {

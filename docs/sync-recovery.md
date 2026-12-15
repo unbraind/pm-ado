@@ -140,6 +140,8 @@ the remaining time before starting each move and lets an in-flight filesystem
 operation finish safely. Optional historical proof reads share a 150 ms deadline
 within that allowance, and legacy migration tries the original intent lease
 without waiting for a peer. Deferred records remain active for the next command.
+An expired proof request leaves its record active. Other proof failures return
+a command error and preserve the intent for retry.
 New PATCHes use their normal settlement path. Planning enumerates the active
 journal as the backlog drains.
 A dry run reads that journal and leaves migration to applying commands.

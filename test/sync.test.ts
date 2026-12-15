@@ -2240,7 +2240,9 @@ test("legacy PATCH migration defers slow proof and contended leases while archiv
   const unavailable = await f.observed("sync", (event) => {
     if (event.operation.endsWith("/revisions/2")) f.fail(event.phase === "before" ? 503 : 0);
   });
-  assert.equal(unavailable.ok, true, JSON.stringify(unavailable));
+  assert.equal(unavailable.ok, false, JSON.stringify(unavailable));
+  assert.equal(unavailable.code, "ADO_REMOTE");
+  assert.match(unavailable.error!, /Azure DevOps returned 503/u);
   assert.deepEqual(settledIntentFiles(f), []);
   assert.equal(readFileSync(dispatched.path, "utf8"), dispatched.bytes);
   const locked = legacyBatchIntent(f, local, remote, 2, "observed");
@@ -2304,6 +2306,33 @@ test("legacy PATCH migration carries deferred historical proof into the next com
   const archive = settledIntentFiles(f).find((file) => basename(file) === deferred.name)!;
   assert.deepEqual(JSON.parse(readFileSync(archive, "utf8")).response, deferred.accepted);
   assert.equal(f.requests.filter(({ method }) => method === "PATCH").length, 0);
+});
+
+test("legacy PATCH proof interruption after the deadline fails the command and preserves the intent", async (t) => {
+  for (const phase of ["before", "after"] as const) await t.test(phase, async (sub) => {
+    const { f, local, remote } = await legacyBatchFixture(sub);
+    const dispatched = legacyBatchIntent(f, local, remote, 1, "dispatched");
+    f.response("2", dispatched.accepted);
+    let interrupted = false;
+    const result = await f.observed("sync", async (event) => {
+      if (event.phase !== phase || !event.operation.endsWith("/revisions/2")) return;
+      await new Promise<void>((done) => { setTimeout(done, 200); });
+      interrupted = true;
+      throw new Error("Model process interruption");
+    });
+    assert.equal(interrupted, true);
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, "ADO_REMOTE");
+    assert.equal(readFileSync(dispatched.path, "utf8"), dispatched.bytes);
+    assert.deepEqual(settledIntentFiles(f), []);
+
+    assert.equal((await f.command("sync")).ok, true);
+    assert.deepEqual(intentFiles(f), []);
+    const [archived] = settledIntentFiles(f);
+    assert.equal(basename(archived!), dispatched.name);
+    assert.deepEqual(JSON.parse(readFileSync(archived!, "utf8")).response, dispatched.accepted);
+    assert.equal(f.requests.filter(({ method }) => method === "PATCH").length, 0);
+  });
 });
 
 test("legacy PATCH migration starts after the directed import publishes agreement", async (t) => {
@@ -3527,13 +3556,14 @@ test("round-3 model: 512 two-sided sequences preserve edits and witness every ba
       assert.deepEqual(rootPlan.export_fields.sort(), expectedExports.sort());
     }
     const target = Math.floor(sequence / 3) % 36;
-    let position = 0, hit = false;
+    let position = 0;
+    let interruptedBoundary: SyncBoundary | undefined;
     const result = await f.observed(mode, async (event) => {
       await witness();
       await invariant();
       boundaries.add(`${mode}:${event.phase}:${event.boundary}:${event.operation}`);
       if (position++ === target) {
-        hit = true; interrupted++;
+        interruptedBoundary = event; interrupted++;
         // Both actors can edit while the command is suspended, including after an accepted PATCH.
         await actor("local", operations[random(operations.length)]!);
         await actor("remote", operations[random(operations.length)]!);
@@ -3541,7 +3571,8 @@ test("round-3 model: 512 two-sided sequences preserve edits and witness every ba
       }
     }, selectedOptions);
     // An interrupted command cannot report success. Subsequent ordinary sync must preserve or conflict.
-    if (hit) assert.equal(result.ok, false);
+    if (interruptedBoundary !== undefined) assert.equal(result.ok, false,
+      `interruption seed=${seed} sequence=${sequence} mode=${mode} position=${target} boundary=${JSON.stringify(interruptedBoundary)}`);
     const resumed = await f.observed("sync", async () => { await witness(); await invariant(); }, options);
     await invariant();
     assert.ifError(invariantFailure);

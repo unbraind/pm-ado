@@ -228,7 +228,8 @@ export class SyncOutbox {
     const signal = AbortSignal.timeout(Math.ceil(remaining));
     try { return await this.patchRevision(intent, signal); }
     catch (error) {
-      if (!signal.aborted && !(error instanceof CommandError && error.exitCode === EXIT_CODE.remote)) throw error;
+      // The deadline can expire while a boundary observer fails independently.
+      if (!signal.aborted || error !== signal.reason) throw error;
     } finally { this.migrationProofElapsed += performance.now() - started; }
     return undefined;
   }

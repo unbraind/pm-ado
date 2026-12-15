@@ -1,0 +1,22 @@
+id: pm-ado-vv26
+title: Restore published release dates from their original tags
+description: "Apply the reviewed Batch 4 date restorations. Verify original tag bytes, every reference occurrence, other published sections, and repeat generation."
+type: Chore
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-changelog#525"
+created_at: "2026-12-15T15:14:18.486Z"
+updated_at: "2026-12-15T15:48:41.039Z"
+author: codex-agent
+comments[2]{created_at,author,text}:
+  "2026-12-15T15:14:47.787Z",codex-agent,The first-parent tag scan found 1 shifted dates. Every tag body already matched main below its heading. Each new byte-comparison regression failed on the original changelog. The reviewed maps use empty displaced-entry maps.
+  "2026-12-15T15:48:38.529Z",codex-agent,"Revert proof: each new tag test failed on the original changelog and passed after generation. Removing only publishedSectionOverrides with the corrected changelog in place made npm run changelog:check exit 1 with Changelog is out of date. Restoring the map and rerunning the release-tag test passed.\nv2026.11.29 unified diff 0 bytes, SHA-256 2fbd5cf339455e049decf68f0c15e0d86686546554d2e8611f3584f80e9ea864, 0 unchanged section URL occurrences.\nAll 19 other published sections match main byte for byte. All 70 URL occurrences across 68 distinct URLs retain their order and text. Typecheck, lint, production build, test build, docstrings, identity and package privacy passed. Targeted Node tests passed 528/528 in 20 files, with 0 skips. The first packed-install fixture run timed out during a registry fetch. Its isolated retry passed 15/15 with the CI Deep timeout scale. The sync file was rerun with the repository's quick-CI matrix exclusions. npm and Bun read-only previews matched. Pinned PM JSON and decoded TOON agreed with the npm preview on every tag receipt and reported zero displaced entries. The pinned PM linked checks passed. Exact-head CI runs the existing coverage and release thresholds. CI branch runs are indexed at https://github.com/unbraind/pm-ado/actions?query=branch%3Afix%2Fpublished-changelog-batch4-1215."
+files[3]{path,scope}:
+  package-lock.json,project
+  package.json,project
+  test/project-published-restoration.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/project-published-restoration.test.ts,project,codex-agent,"2026-12-15T15:15:38.003Z",local_mutation,fix/published-changelog-batch4-1215
+docs[1]{path,scope}:
+  CHANGELOG.md,project
+body: ""

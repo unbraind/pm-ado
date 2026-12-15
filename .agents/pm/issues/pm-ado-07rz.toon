@@ -1,0 +1,19 @@
+id: pm-ado-07rz
+title: Isolate the empty-release changelog fixture from Daily Release re-prepare date pins
+description: "Daily Release run 49428892672 (re-prepare after retiring v2026.12.14, which merged past midnight UTC) failed release:check: test/release-workflow.test.ts copied the repo's changelog hooks after pm-ops had rewritten --date-from-version to --date-fallback 2026-12-15, so the fixture's synthetic 2026.11.5 release got a 2026-12-15 heading. Same class as pm-starter#267."
+type: Issue
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-15T00:53:33.865Z"
+updated_at: "2026-12-15T00:53:45.739Z"
+author: orchestrator
+repro_steps: "Rewrite the package's changelog:full and changelog:check hooks from --date-from-version to --date-fallback 2026-12-15, as pm-ops does on a re-prepare, then run the empty-release test."
+expected_result: The fixture derives 2026-11-05 for its synthetic 2026.11.5 release under both the package hooks and the re-prepare hooks.
+comments[1]{created_at,author,text}:
+  "2026-12-15T00:53:45.739Z",orchestrator,"Fix: the fixture normalizes its copied hooks to --date-from-version, and a second test runs the lifecycle under the re-prepare hooks (--date-fallback 2026-12-15). Local: both tests pass, typecheck, test typecheck and lint pass. Revert proof: passing the source hooks unchanged fails the re-prepare test (pass 2, fail 1)."
+files[1]{path,scope}:
+  test/release-workflow.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 --test-name-pattern=empty test/release-workflow.test.ts,project,orchestrator,"2026-12-15T00:53:44.080Z",local_mutation,fix/release-fixture-date-1215
+body: ""

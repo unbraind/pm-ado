@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { devNull, tmpdir } from "node:os";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { PmClient } from "@unbrained/pm-cli/sdk";
 import { fixtureDirectory, packageRoot } from "./helpers/package-runtime.ts";
 import { assertTargetPreloaded, fixtureProcessTimeoutMs, relocateNodePreloads, runCommand } from "./helpers/process-fixture.ts";
@@ -40,10 +40,33 @@ test("every changelog generator agrees on empty releases", () => {
   }
 });
 
-test("changelog:check keeps an empty dated release stable, advises on pending drift, and rejects dated drift", async (t) => {
+const releaseHooks = ["changelog:full", "changelog:check", "release:notes"] as const;
+const headingOption = /(?<=\s)--date-(?:from-version|fallback(?:\s+|=)\d{4}-\d{2}-\d{2})(?=\s|$)/u;
+
+/** Copy the release hooks with the given heading-date option and every other flag intact. */
+function withHeadingOption(source: Record<string, string>, option: string): Record<string, string> {
+  return Object.fromEntries(releaseHooks.map(name => {
+    assert.match(source[name], headingOption, name);
+    return [name, source[name].replace(headingOption, option)];
+  }));
+}
+
+const packageScripts = (JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
+
+test("changelog:check keeps an empty dated release stable, advises on pending drift, and rejects dated drift", t =>
+  exerciseEmptyRelease(t, packageScripts));
+
+test("the empty-release fixture keeps its version dates under Daily Release's re-prepare hooks", t =>
+  // On a re-prepare, pm-ops rewrites --date-from-version to a pinned --date-fallback <release day>
+  // before release:check runs. The fixture's synthetic versions must still derive their own dates.
+  exerciseEmptyRelease(t, withHeadingOption(packageScripts, "--date-fallback 2026-12-15")));
+
+/** Run the empty-release lifecycle against a self-contained synthetic version history. */
+async function exerciseEmptyRelease(t: TestContext, sourceScripts: Record<string, string>): Promise<void> {
   const { root, cleanup } = fixtureDirectory("ado-empty-release-");
   t.after(cleanup);
-  const { scripts } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  // The fixture's versions are untagged synthetic releases, so its hooks always derive dates from the version.
+  const scripts = withHeadingOption(sourceScripts, "--date-from-version");
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (/token|secret|password|credential|api.?key|authorization/iu.test(key) ||
@@ -60,7 +83,7 @@ test("changelog:check keeps an empty dated release stable, advises on pending dr
   const changelog = (name: string, ...args: string[]) => runCommand(npm, ["run", name, ...(args.length ? ["--", ...args] : [])], {
     ...options, shell: process.platform === "win32",
   });
-  /** Stamp only the package version while preserving the production scripts verbatim. */
+  /** Stamp only the package version; the hooks keep every production flag except the heading-date option. */
   const version = (value: string) => writeFileSync(join(root, "package.json"), JSON.stringify({
     name: "empty-release-fixture", version: value,
     scripts: { "changelog:full": scripts["changelog:full"], "changelog:check": scripts["changelog:check"] },
@@ -112,7 +135,7 @@ test("changelog:check keeps an empty dated release stable, advises on pending dr
   writeFileSync(file, datedDrift);
   await assert.rejects(changelog("changelog:check"), { code: 1 });
   assert.equal(readFileSync(file, "utf8"), datedDrift, "check must not rewrite a drifted dated release");
-});
+}
 
 for (const timing of ["before", "after"] as const) {
   test(`changelog:full keeps an omitted ${timing}-tag delivery exclusively in Unreleased`, async (t) => {

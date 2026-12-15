@@ -1,12 +1,12 @@
 id: pm-ado-github-5532dc4b9a65-192
-title: Quick CI test job takes up to 28 of its 30 minutes and timed out on release PR #191
+title: Run the long model matrices only in CI Deep so quick CI test jobs finish in about 6 of their 30 minutes
 description: "GH issue #192: https://github.com/unbraind/pm-ado/issues/192 · author @unbraind · created 2026-12-15T03:46:27Z · updated 2026-12-15T08:11:45Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#192","github_author:unbraind"
 created_at: "2026-12-15T03:46:27Z"
-updated_at: "2026-12-15T12:27:06.814Z"
+updated_at: "2026-12-15T12:27:31.589Z"
 closed_at: "2026-12-15T12:27:06.797Z"
 completed_at: "2026-12-15T12:27:06.797Z"
 author: pm-github

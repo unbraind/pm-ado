@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Quick CI test job takes up to 28 of its 30 minutes and timed out on release PR \#191 ([pm-ado-github-5532dc4b9a65-192](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-192.toon))
+- Run the long model matrices only in CI Deep so quick CI test jobs finish in about 6 of their 30 minutes ([pm-ado-github-5532dc4b9a65-192](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-192.toon))
 - Isolate the empty-release changelog fixture from Daily Release re-prepare date pins ([pm-ado-07rz](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-07rz.toon))
 - Run each seeded sync model once in the CI Deep coverage gate so every matrix job finishes inside its limit ([pm-ado-github-5532dc4b9a65-184](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-184.toon))
 

@@ -2,7 +2,7 @@
 import { mkdir, readFile, chmod, readdir, lstat, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { ItemMetadata, LockLease, PmSettings } from "@unbrained/pm-cli/sdk";
-import { ADO_FIELD_MAP, type Values } from "./sync.ts";
+import { ADO_FIELD_MAP, localValues, readBase, type Values } from "./sync.ts";
 import { baseFields, readBaseRevisions } from "./agreement.ts";
 import { loadResolutionSdk, resolutionDigest } from "./resolution.ts";
 import { AdoClient, AdoHttpError, buildUpdatePatch, CommandError, EXIT_CODE, RevisionConflict, type AdoConfig, type AdoWorkItem, type JsonPatchOperation } from "./index.ts";
@@ -65,8 +65,10 @@ interface Intent {
   revision: number;
   /** Dispatch is durable before POST; ambiguous outcomes never authorize another POST. */
   state: OutboxState;
-  /** Exact successful response, recoverable even when subsequent local linking refuses. */
+  /** Exact response for replay, using proven history when the immediate response was lost. */
   response?: AdoWorkItem;
+  /** Archival acceptance proof when the replay snapshot does not contain the operation marker. */
+  proof?: AdoWorkItem;
 }
 
 /** Active intent and optional historical proof independently read from Azure. */
@@ -80,6 +82,23 @@ interface TrackedPatch {
 const MIGRATION_MAX_RECORDS = 32;
 const MIGRATION_BUDGET_MS = 750;
 const MIGRATION_PROOF_BUDGET_MS = 150;
+
+/** A revision only witnesses a key when its value is also present in the durable base. */
+function patchWitnesses(base: Values | undefined): ReadonlyMap<string, number> {
+  const fields = new Set(baseFields(base));
+  return new Map(Object.entries(readBaseRevisions(base)).filter(([key]) => fields.has(key)));
+}
+
+/** Require a newer witness for each written scalar and for the complete patched relation set. */
+function allWrittenKeysWitnessed(intent: Intent, witnesses: ReadonlyMap<string, number>): boolean {
+  const fields = Object.keys(intent.fields);
+  const relations = intent.relations.length > 0;
+  const mappings = Object.entries(ADO_FIELD_MAP);
+  return (fields.length > 0 || relations) && fields.every((reference) => {
+    const key = mappings.find(([, azure]) => azure === reference)?.[0];
+    return key !== undefined && (witnesses.get(key) ?? 0) > intent.revision;
+  }) && (!relations || (witnesses.get("relations") ?? 0) > intent.revision);
+}
 
 /** Creation ownership and its initial accepted snapshot survive delayed local publication. */
 export interface CreatedRemote {
@@ -181,7 +200,8 @@ export class SyncOutbox {
   /** An archived name can only replay the proven accepted response for that exact original request. */
   private validateArchivedPatch(name: string, intent: Intent): void {
     this.validate(intent, intent.item, "patch");
-    if (name !== this.patchName(intent) || intent.state !== "observed" || !this.acceptedPatch(intent, intent.response)) {
+    if (name !== this.patchName(intent) || intent.state !== "observed" || intent.response === undefined ||
+        !this.acceptedPatch(intent, intent.proof ?? intent.response)) {
       throw new CommandError("Azure archived PATCH is invalid; preserve it and inspect recovery", EXIT_CODE.conflict);
     }
   }
@@ -220,7 +240,8 @@ export class SyncOutbox {
   /** Keep optional historical probes from exhausting the local archive allowance. */
   private async settlementProof({ intent, accepted, legacy }: TrackedPatch): Promise<AdoWorkItem | undefined> {
     if (accepted !== undefined) return accepted;
-    if (this.acceptedPatch(intent, intent.response)) return intent.response;
+    const recorded = intent.proof ?? intent.response;
+    if (this.acceptedPatch(intent, recorded)) return recorded;
     if (!legacy) return this.patchRevision(intent);
     const remaining = Math.min(MIGRATION_PROOF_BUDGET_MS - this.migrationProofElapsed, MIGRATION_BUDGET_MS - this.migrationElapsed);
     if (remaining <= 0) return undefined;
@@ -238,9 +259,7 @@ export class SyncOutbox {
   async settlePatches(item: string, remote: number, base: Values | undefined, includeLegacy = true): Promise<void> {
     const patches = this.patches.get(item);
     if (!patches?.size) return;
-    const revisions = readBaseRevisions(base);
-    const fields = baseFields(base);
-    const byReference = new Map(Object.entries(ADO_FIELD_MAP).map(([field, reference]) => [reference, field]));
+    const witnesses = patchWitnesses(base);
     let settings: PmSettings | undefined;
     for (const [name, tracked] of patches) {
       const { intent, legacy } = tracked;
@@ -248,9 +267,7 @@ export class SyncOutbox {
       const started = performance.now();
       try {
         if (intent.remote !== remote || intent.state !== "observed" && intent.state !== "dispatched") continue;
-        const keys = Object.keys(intent.fields).map((reference) => byReference.get(reference));
-        if (intent.relations.length) keys.push("relations");
-        if (!keys.length || keys.some((key) => key === undefined || !fields.includes(key) || (revisions[key] ?? 0) <= intent.revision)) continue;
+        if (!allWrittenKeysWitnessed(intent, witnesses)) continue;
         this.validate(intent, item, "patch");
         if (name !== this.patchName(intent)) {
           throw new CommandError("Azure outbox PATCH has an invalid filename; preserve it and inspect recovery", EXIT_CODE.conflict);
@@ -273,7 +290,7 @@ export class SyncOutbox {
   }
 
   /** Publish the exact accepted snapshot before removing its active name; a retry can finish either step. */
-  private async archivePatch(name: string, intent: Intent, response: AdoWorkItem, settings: PmSettings, legacy: boolean): Promise<void> {
+  private async archivePatch(name: string, intent: Intent, accepted: AdoWorkItem, settings: PmSettings, legacy: boolean): Promise<void> {
     const { item } = intent;
     const lease = await this.intentLease(name, settings, legacy);
     try {
@@ -287,15 +304,19 @@ export class SyncOutbox {
       if (current.key !== intent.key) throw new CommandError("Azure outbox PATCH changed before archival", EXIT_CODE.conflict);
       const destination = join(await this.journalDirectory(true, true), `${name}.json`);
       const archived = await this.readIntent(destination);
-      if (archived === undefined) {
+      if (archived !== undefined) this.validateArchivedPatch(name, archived);
+      // Older versions could publish a different replay snapshot while the active copy still held the response.
+      if (archived === undefined || current.response !== undefined && resolutionDigest(current.response) !== resolutionDigest(archived.response)) {
+        const response = current.response ?? accepted;
+        const proof = this.acceptedPatch(current, response) ? undefined : accepted;
         await this.observer?.({ boundary: "intent", phase: "before", operation: "archive-patch", item });
         await lease.fence(async () => {
           await this.journalDirectory(false, true);
           await this.certifyJournalFile(destination);
-          await this.sdk.writeFileAtomic(destination, JSON.stringify({ ...intent, state: "observed", response }), { mode: 0o600 });
+          await this.sdk.writeFileAtomic(destination, JSON.stringify({ ...current, state: "observed", response, proof }), { mode: 0o600 });
         });
         await this.observer?.({ boundary: "intent", phase: "after", operation: "archive-patch", item });
-      } else this.validateArchivedPatch(name, archived);
+      }
       await this.observer?.({ boundary: "intent", phase: "before", operation: "remove-patch", item });
       await lease.fence(async () => unlink(active));
       await this.observer?.({ boundary: "intent", phase: "after", operation: "remove-patch", item });
@@ -303,7 +324,7 @@ export class SyncOutbox {
   }
 
   /** Keep the first create plan stable across local edits, under a fenced SDK lease. */
-  private async withIntent<T>(initial: Omit<Intent, "schema" | "scope" | "key" | "state">,
+  private async withIntent<T>(initial: Omit<Intent, "schema" | "scope" | "key" | "state" | "response" | "proof">,
     run: (intent: Intent, persist: () => Promise<void>, replan: () => Promise<void>, changed: boolean) => Promise<T>): Promise<T> {
     const key = `${initial.item}:${initial.operation}:${resolutionDigest([this.scope, initial])}`;
     const name = resolutionDigest([this.scope, initial.item, initial.operation, initial.operation === "create" ? "" : key]);
@@ -340,7 +361,7 @@ export class SyncOutbox {
 
   /** Refuse altered scope, ownership or plan bytes before consulting remote identities. */
   private validate(intent: Intent, item: string, operation: Intent["operation"]): void {
-    const { schema, scope, key, state, response: _response, ...plan } = intent;
+    const { schema, scope, key, state, response: _response, proof: _proof, ...plan } = intent;
     if (schema !== "pm-ado/outbox/1" || scope !== this.scope || plan.item !== item || plan.operation !== operation ||
         key !== `${plan.item}:${plan.operation}:${resolutionDigest([scope, plan])}` ||
         !["prepared", "dispatched", "observed", "rejected"].includes(state)) {
@@ -412,6 +433,7 @@ export class SyncOutbox {
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return recovered; throw error; }
     const localById = new Map(locals.map((item) => [item.id, item]));
     const remoteById = new Map(remotes.map((item) => [item.id, item]));
+    const witnessesByItem = new Map<string, ReadonlyMap<string, number>>();
     const records: { name: string; intent: Intent }[] = [];
     for (const name of names.filter((entry) => entry.endsWith(".json"))) {
       const identity = name.slice(0, -5);
@@ -430,6 +452,12 @@ export class SyncOutbox {
       if (local.ado_rev !== undefined && (!Number.isSafeInteger(local.ado_rev) || Number(local.ado_rev) > intent.revision) ||
           intent.base === null || intent.state === "prepared" || intent.state === "rejected") continue;
       this.validate(intent, local.id, "patch");
+      let witnesses = witnessesByItem.get(local.id);
+      if (witnesses === undefined) {
+        witnesses = patchWitnesses(readBase(local, { ...localValues(local, false), relations: [] }, false));
+        witnessesByItem.set(local.id, witnesses);
+      }
+      if (allWrittenKeysWitnessed(intent, witnesses)) continue;
       const accepted = await this.patchRevision(intent);
       if (!this.acceptedPatch(intent, accepted)) continue;
       tracked.accepted = accepted;

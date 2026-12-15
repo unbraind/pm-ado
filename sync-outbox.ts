@@ -228,13 +228,13 @@ export class SyncOutbox {
     const signal = AbortSignal.timeout(Math.ceil(remaining));
     try { return await this.patchRevision(intent, signal); }
     catch (error) {
-      if (!signal.aborted) throw error;
+      if (!signal.aborted && !(error instanceof CommandError && error.exitCode === EXIT_CODE.remote)) throw error;
       return undefined;
     } finally { this.migrationProofElapsed += performance.now() - started; }
   }
 
   /** Archive only when every requested scalar and the complete patched relation set have durable witnesses. */
-  async settlePatches(item: string, remote: number, base: Values | undefined): Promise<void> {
+  async settlePatches(item: string, remote: number, base: Values | undefined, includeLegacy = true): Promise<void> {
     const patches = this.patches.get(item);
     if (!patches?.size) return;
     const revisions = readBaseRevisions(base);
@@ -243,7 +243,7 @@ export class SyncOutbox {
     let settings: PmSettings | undefined;
     for (const [name, tracked] of patches) {
       const { intent, legacy } = tracked;
-      if (legacy && (this.migrationAttempts >= MIGRATION_MAX_RECORDS || this.migrationElapsed >= MIGRATION_BUDGET_MS)) continue;
+      if (legacy && (!includeLegacy || this.migrationAttempts >= MIGRATION_MAX_RECORDS || this.migrationElapsed >= MIGRATION_BUDGET_MS)) continue;
       const started = performance.now();
       try {
         if (intent.remote !== remote || intent.state !== "observed" && intent.state !== "dispatched") continue;

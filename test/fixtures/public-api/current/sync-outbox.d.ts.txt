@@ -80,7 +80,7 @@ export declare class SyncOutbox {
     /** Keep optional historical probes from exhausting the local archive allowance. */
     private settlementProof;
     /** Archive only when every requested scalar and the complete patched relation set have durable witnesses. */
-    settlePatches(item: string, remote: number, base: Values | undefined): Promise<void>;
+    settlePatches(item: string, remote: number, base: Values | undefined, includeLegacy?: boolean): Promise<void>;
     /** Publish the exact accepted snapshot before removing its active name; a retry can finish either step. */
     private archivePatch;
     /** Keep the first create plan stable across local edits, under a fenced SDK lease. */

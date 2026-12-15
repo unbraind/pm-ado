@@ -680,11 +680,6 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
             for (const entry of entries)
                 if (entry.local !== undefined)
                     await writes.assertCurrent(entry.local.id);
-        if (!dryRun)
-            for (const { local, remote, base } of entries) {
-                if (local !== undefined && remote !== undefined)
-                    await outbox.settlePatches(local.id, remote.id, base);
-            }
         if (conflicts.length)
             return conflictResult();
         const pulled = entries.filter((entry) => entry.pullRelations && entry.remote !== undefined && (mode === "sync" || entry.local !== undefined)).map((entry) => entry.remote);
@@ -831,13 +826,20 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
                         if (revision !== undefined)
                             localPlans.delete(local.id);
                     } });
-                await outbox.settlePatches(local.id, remote.id, agreement.base);
+                entry.base = agreement.base;
+                await outbox.settlePatches(local.id, remote.id, agreement.base, false);
                 if (agreement.differences.length)
                     conflicts.push({ pm_id: local.id, ado_id: remote.id,
                         stored_rev: local.ado_rev, remote_rev: agreement.remote.revision,
                         fields: Object.fromEntries(agreement.differences.map((key) => [key, { base: agreement.base[key], local: agreement.local.values[key], remote: agreement.remote.values[key] }])) });
             }
         }
+        // Legacy maintenance follows all planned item writes and their durable agreement.
+        if (!dryRun)
+            for (const { local, remote, base } of entries) {
+                if (local !== undefined && remote !== undefined)
+                    await outbox.settlePatches(local.id, remote.id, base);
+            }
         if (conflicts.length)
             return conflictResult();
         return { ok: true, dry_run: dryRun, plans, conflicts, diagnostics };

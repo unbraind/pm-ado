@@ -2235,14 +2235,14 @@ test("legacy PATCH migration resumes interrupted batches within the count and ti
 test("legacy PATCH migration defers slow proof and contended leases while archiving other records", async (t) => {
   const { f, local, remote } = await legacyBatchFixture(t);
   const dispatched = legacyBatchIntent(f, local, remote, 1, "dispatched");
-  const locked = legacyBatchIntent(f, local, remote, 2, "observed");
-  const movable = legacyBatchIntent(f, local, remote, 3, "observed");
   const unavailable = await f.observed("sync", (event) => {
     if (event.operation.endsWith("/revisions/2")) f.fail(event.phase === "before" ? 503 : 0);
   });
-  assert.equal(unavailable.code, "ADO_REMOTE");
+  assert.equal(unavailable.ok, true, JSON.stringify(unavailable));
   assert.deepEqual(settledIntentFiles(f), []);
   assert.equal(readFileSync(dispatched.path, "utf8"), dispatched.bytes);
+  const locked = legacyBatchIntent(f, local, remote, 2, "observed");
+  const movable = legacyBatchIntent(f, local, remote, 3, "observed");
   f.response("2", dispatched.accepted);
   let unblock!: () => void;
   let queried = false;
@@ -2275,6 +2275,26 @@ test("legacy PATCH migration defers slow proof and contended leases while archiv
   assert.equal((await f.command("sync")).ok, true);
   assert.deepEqual(intentFiles(f), []);
   assert.deepEqual(settledIntentFiles(f).map((file) => basename(file)).sort(), [dispatched.name, locked.name, movable.name].sort());
+});
+
+test("legacy PATCH migration starts after the directed import publishes agreement", async (t) => {
+  const { f, local, remote } = await legacyBatchFixture(t);
+  const legacy = legacyBatchIntent(f, local, remote, 1, "dispatched");
+  f.response("2", legacy.accepted);
+  advanceAzureFields(f, 1, { "Microsoft.VSTS.Common.Priority": 1 });
+  let beforeArchive: runtimeSdk.ItemMetadata | undefined;
+  const result = await f.observed("import", async (event) => {
+    if (event.phase === "before" && event.operation.endsWith("/revisions/2")) {
+      beforeArchive = rowForAzure((await f.pm.listAllComplete()).items, 1);
+      throw new Error("Interrupted after directed import");
+    }
+  });
+  assert.equal(result.ok, false);
+  assert.equal(beforeArchive?.priority, 1);
+  assert.equal(beforeArchive?.ado_rev, remote.rev);
+  assert.equal(readFileSync(legacy.path, "utf8"), legacy.bytes);
+  assert.equal((await f.command("sync")).ok, true);
+  assert.equal(f.items.get(1)!.fields["Microsoft.VSTS.Common.Priority"], 1);
 });
 
 test("a fresh PATCH can settle from historical proof when the immediate response omits its marker", async (t) => {

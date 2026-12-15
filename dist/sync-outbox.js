@@ -163,7 +163,7 @@ export class SyncOutbox {
             return await this.patchRevision(intent, signal);
         }
         catch (error) {
-            if (!signal.aborted)
+            if (!signal.aborted && !(error instanceof CommandError && error.exitCode === EXIT_CODE.remote))
                 throw error;
             return undefined;
         }
@@ -172,7 +172,7 @@ export class SyncOutbox {
         }
     }
     /** Archive only when every requested scalar and the complete patched relation set have durable witnesses. */
-    async settlePatches(item, remote, base) {
+    async settlePatches(item, remote, base, includeLegacy = true) {
         const patches = this.patches.get(item);
         if (!patches?.size)
             return;
@@ -182,7 +182,7 @@ export class SyncOutbox {
         let settings;
         for (const [name, tracked] of patches) {
             const { intent, legacy } = tracked;
-            if (legacy && (this.migrationAttempts >= MIGRATION_MAX_RECORDS || this.migrationElapsed >= MIGRATION_BUDGET_MS))
+            if (legacy && (!includeLegacy || this.migrationAttempts >= MIGRATION_MAX_RECORDS || this.migrationElapsed >= MIGRATION_BUDGET_MS))
                 continue;
             const started = performance.now();
             try {

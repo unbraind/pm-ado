@@ -2,21 +2,20 @@ id: pm-ado-github-5532dc4b9a65-193
 title: "Follow-ups from #188: witnessed-PATCH history reads, stable replay snapshot, recovery doc wording, test watchdog"
 description: "GH issue #193: https://github.com/unbraind/pm-ado/issues/193 · author @unbraind · created 2026-12-15T08:46:02Z · updated 2026-12-15T08:46:02Z"
 type: Issue
-status: in_progress
+status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#193","github_author:unbraind"
 created_at: "2026-12-15T08:46:02Z"
-updated_at: "2026-12-15T12:11:52.162Z"
-assignee: codex-agent
-claim_principal: codex-agent
+updated_at: "2026-12-15T12:50:26.862Z"
 author: pm-github
-comments[6]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-15T11:49:03.482Z",codex-agent,"Claimed the imported issue. The current docs disagree with ci:quick and promise next-command archive cleanup despite settlement and lease prerequisites. Source inspection confirms the early watchdog, benchmark witness gap, unconditional planning proof and archive response overwrite. Reproducing in the real tracker and Azure loopback fixtures."
   "2026-12-15T11:50:22.222Z",codex-agent,"Red on main: CI tier wording, conditional recovery wording and the early watchdog each failed their own contract (0/3). The fixes align the two docs and arm the watchdog only on receipt of the Azure proof request."
   "2026-12-15T11:52:38.475Z",codex-agent,"Paired benchmark on main: full agreement made 0/0 historical GETs in preview/first apply at both 10 and 100 accepted PATCHes. Holding ado_rev at 1 for an unrelated Azure description edit made 10/10 and 100/100 historical GETs with the same title witnesses and journal counts. The new mixed scalar/relations preview regression also reproduces a 503 from an unnecessary planning GET."
   "2026-12-15T11:57:44.762Z",codex-agent,The paired preview/first-apply GET counts are now 0/0 for both agreement cases and both journal sizes. Exact replay previously returned a different response after active removal in both normal and interrupted old-format archives. Replaying under the original intent lease preserves the recorded snapshot and carries marker-bearing proof separately when needed. The missing-response control continues to return proven history. No accepted PATCH is sent again.
   "2026-12-15T12:04:01.191Z",codex-agent,"Isolated behavioral reverts: original CI wording, archive cleanup wording and early watchdog failed 3/3 focused assertions. Removing only the planning witness skip failed the zero-GET preview and stale explicit export fence while the missing/same-revision witness control passed. Removing only the paired benchmark partial row failed its output contract. Replacing the preserved response with historical proof failed exact replay after both current and old-format archive moves; removing only old-copy repair failed the old-format child while the current-format child passed. The response-lost history fallback remained green."
   "2026-12-15T12:11:52.162Z",codex-agent,The pinned PM-linked test passed 13/13. Packed consumer launchers passed with a TOON preview that sends no historical GET and a JSON applying export that sends one proof GET and preserves the original response. Strict health passed with an isolated global directory. The normal local configuration still reports the existing managed-extension host-version skew tracked by pm-ado-extension-host-skew.
+  "2026-12-15T12:50:22.811Z",codex-agent,"Targeted Node suites passed 995/995 with two workers at quick model depth, including the packed npm and Bun launchers and all process-crash matrices. The two seeded sync models ran 50 and 52 sequences. After integrating main as first parent with #195, the CI, release, SDK and public API contracts passed 22/22. The outbox source, built files, packed tests and sync tests are byte-identical across the integration. Typecheck, build, test compilation, lint, docstrings (150 declarations), duplication (0%) and isolated strict health passed. CI owns full coverage and the npm/Bun release gates."
 files[6]{path,scope}:
   scripts/benchmark-sync-outbox.ts,project
   sync-outbox.ts,project

@@ -34,6 +34,8 @@ Hosted Node 26 now uses `ci:quick`: one ordinary test pass, with typechecking, d
 
 `test/ci-quick-contract.test.ts` expands script aliases to prevent accidentally adding coverage or a second suite back to the hosted command. It also verifies that deep and publication validation retain coverage. Targeted workflow-contract tests run under Node 26; full-suite and hosted-duration certification remain CI responsibilities.
 
+For the current selection on both hosted Node versions and the timing baseline,
+see [CI tiers](ci-tiers.md).
 
 ## Local Node 26 reproduction
 

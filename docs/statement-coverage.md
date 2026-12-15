@@ -26,12 +26,15 @@ separate worker during that pass. Native V8 collects coverage from those workers
 Node children. Each shard reports the named test result and fails if the case
 fails, is skipped, or cannot be found.
 
-A second pass runs the other tests with independent Istanbul AST counters over
-the same enumerated TypeScript sources after native type stripping. Its generated
-preload substitutes only configured sources. Node child processes inherit the
-preload, so their launcher coverage counts too. Each worker writes counters at
-exit. The gate merges those counters and filters unrelated source records out
-of its summary. The statement pass must reach its threshold on its own.
+A separate pass runs the other tests with independent Istanbul AST counters over
+the same enumerated TypeScript sources after native type stripping. When stress
+cases are configured, this pass uses a serial shard in the same two-worker queue,
+scheduled after the stress shards. Configurations without stress cases run the
+statement pass after V8. The generated preload substitutes only configured
+sources and is inherited by Node child processes. Istanbul descendants disable
+V8 coverage, so their instrumented source cannot affect the native report.
+Each worker writes counters at exit. The gate merges those counters, filters
+unrelated records out of the report and enforces the statement threshold independently.
 
 Missing statement maps/counters, missing required sources, invalid counters,
 invalid JSON and missing reports fail closed, including at a zero threshold.

@@ -1,0 +1,39 @@
+id: pm-ado-github-5532dc4b9a65-192
+title: Quick CI test job takes up to 28 of its 30 minutes and timed out on release PR #191
+description: "GH issue #192: https://github.com/unbraind/pm-ado/issues/192 · author @unbraind · created 2026-12-15T03:46:27Z · updated 2026-12-15T08:11:45Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-ado#192","github_author:unbraind"
+created_at: "2026-12-15T03:46:27Z"
+updated_at: "2026-12-15T09:52:44.500Z"
+author: pm-github
+comments[5]{created_at,author,text}:
+  "2026-12-15T08:53:48.881Z",codex-agent,"Reproduced from GitHub Actions. Release PR #191 attempt 2 cancelled Node 22 at 30m06s; Node 26 passed at 13m38s. The final #188 PR run, with the same test and workflow code as main 4750a47, passed in 27m25s (Node 22) and 20m29s (Node 26). The exact main CI Deep run 49500830848 is in progress. For baseline run 49479889745, the two-sided model took 43m13s, 71m38s, 48m12s and 49m41s for 22/npm, 22/Bun, 26/npm and 26/Bun, respectively. Plan: remove the measured matrix/model cases only from hosted quick selection and use the idle V8 worker time for the independent Istanbul pass within each full Deep leg. Keep both coverage thresholds and seed histories."
+  "2026-12-15T09:00:51.982Z",codex-agent,"Reporter totals for all 31 quick test files show sync.test.ts dominated at 24m00s and 17m13s on 22 and 26; the selected cases accounted for 18m44s and 13m24s. The next slowest file was packed install at 2m44s and 2m14s. Exact-main Deep run 49500830848 was superseded by tracker-only main  c40611c before timers completed. The baseline 49479889745 used identical test and workflow code. Kept all packed npm/Bun coverage in quick CI, all seed histories in Deep, and both original job timeouts."
+  "2026-12-15T09:01:12.584Z",codex-agent,"Revert proof in a disposable copy: restoring the two original quick callers and sequential coverage gate made all three new contract cases fail (0/3 passed). With the command retained, substituting a nonmatching skip selector ran all eight fixture cases instead of the two allowed cases. Running the previous Node 22 command failed the workflow contract. Removing the V8 escape from the Istanbul child failed the overlap and isolation fixture. Restored source passed 40/40 across the two focused files. The AST-only source branch fixture also demonstrates that native coverage fails independently."
+  "2026-12-15T09:49:48.151Z",codex-agent,"The focused workflow and fixture suite passed 40/40 on Node 22.18.0, Node 26.13.0 and in the pinned PM linked runner. Removing the V8 escape from the final Istanbul worker also fails the isolation fixture on this patch. The post-merge tracker-only main Deep replacement run 49501996758 is producing comparable baseline data. Node 26/npm completed in 51m56s. Local strict PM health reports the pre-existing extension-host skew tracked by pm-ado-extension-host-skew and ordinary stale tracker advisories."
+  "2026-12-15T09:52:41.047Z",codex-agent,"The 20-file reference run passed 1049/1049 in the quick model profile, with zero skipped, cancelled or todo. It included both unfiltered seed-prefix tests, all crash and peer matrices, packed npm and Bun consumers, release workflow-source contracts, and identity and privacy. Typecheck, build, test compilation, lint, duplication (zero clones), and docstrings (148 declarations) passed. Local package-wide coverage and full npm/Bun release checks are reserved for CI Deep."
+files[5]{path,scope}:
+  .github/workflows/ci.yml,project
+  package.json,project
+  scripts/coverage-gate.ts,project
+  test/ci-quick-contract.test.ts,project
+  test/coverage-gate.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/ci-quick-contract.test.ts test/coverage-gate.test.ts,project,codex-agent,"2026-12-15T09:00:50.395Z",local_mutation,fix/ci-headroom-1215
+docs[3]{path,scope}:
+  docs/ci-tiers.md,project
+  docs/node26-ci-timeout.md,project
+  docs/statement-coverage.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-15T03:46:27Z"
+github_link_only: false
+github_number: 192
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-15T08:11:45Z"
+github_url: "https://github.com/unbraind/pm-ado/issues/192"
+body: "The quick CI `test` job has `timeout-minutes: 30` (`.github/workflows/ci.yml`), but on GitHub-hosted runners it now takes 15 to 28 minutes:\n\n| Run | test (22) | test (26) |\n|---|---:|---:|\n| 49430466581 | 19 min | 18 min |\n| 49433365139 | 19 min | 19 min |\n| 49439020554 | 28 min | 22 min |\n| 49443477004 | 17 min | 15 min |\n| 49453031731 | 19 min | 18 min |\n\nOn release PR #191 (run 49449346654), `test (22)` hit the limit at 30 minutes and GitHub cancelled it. `test (26)` passed. A rerun was needed before the release could merge. Each feature PR adds tests, so the margin keeps shrinking, and a timeout on the release PR delays that day's publication.\n\nExpected: the quick job finishes with clear headroom (for example under 60% of its limit), and a slow runner does not cancel a release PR.\n\nOptions to evaluate, in order of preference:\n1. Find what dominates the quick job's time (per-file durations from the test reporter) and move the slowest model or stress tests to CI Deep, where the seeded corpora already run.\n2. Shard the quick suite across two jobs per Node version.\n3. Raise the limit only as a stop-gap, with a stated budget and a check that fails CI when the job takes longer than that budget, so the drift stays visible."

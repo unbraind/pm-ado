@@ -832,6 +832,49 @@ test("statement counters merge across real test workers", async (t) => {
   assert.match(result.stdout, /statements 3\/3/);
 });
 
+test("the serial statement shard overlaps native stress and cannot supply V8 coverage", async (t) => {
+  const fixture = createFixture("cg-stress-overlap-");
+  t.after(fixture.cleanup);
+  const stressTest = { file: testPath("src"), name: "stateful stress" };
+  writeSource(fixture.dir, "src", "export function value(flag: boolean) { if (flag) return 42; return 7; }\n");
+  mkdirSync(join(fixture.dir, "test"));
+  const source = [
+    'import assert from "node:assert/strict";',
+    'import { existsSync, writeFileSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'import { setTimeout } from "node:timers/promises";',
+    'import test from "node:test";',
+    'import { value } from "../src.ts";',
+    'test("ordinary case", () => {',
+    '  assert.equal(value(true), 42);',
+    '  if (process.env.PM_ADO_STATEMENT_REPORT_DIR === join(process.cwd(), "coverage", "statements")) {',
+    '    assert.ok(!process.env.NODE_V8_COVERAGE);',
+    '    assert.equal(value(false), 7);',
+    '    writeFileSync("statement-worker-ready", "");',
+    '  }',
+    '});',
+    'test("stateful stress", async () => {',
+    '  assert.ok(process.env.NODE_V8_COVERAGE);',
+    '  for (let attempt = 0; attempt < 200 && !existsSync("statement-worker-ready"); attempt++) await setTimeout(25);',
+    '  assert.ok(existsSync("statement-worker-ready"), "statement worker must run before stress exits");',
+    '  assert.equal(value(false), 7);',
+    '});',
+  ].join("\n");
+  const file = join(fixture.dir, stressTest.file);
+  writeFileSync(file, source);
+  writeStandardGate(fixture.dir, { stressTests: [stressTest] });
+
+  const overlapping = await runGate(fixture.dir);
+  assert.equal(overlapping.code, 0, "Istanbul must finish its fixture while the native stress worker is still running");
+  assert.match(overlapping.stdout, /statements 3\/3 \(100%\)/u);
+
+  rmSync(join(fixture.dir, "statement-worker-ready"));
+  writeFileSync(file, source.replace('  assert.equal(value(false), 7);\n});', '});'));
+  const missingNativeBranch = await runGate(fixture.dir);
+  assert.equal(missingNativeBranch.code, 1, "an Istanbul-only branch must fail the V8 threshold");
+  assert.doesNotMatch(missingNativeBranch.stdout, /thresholds met/u);
+});
+
 /** Run the real gate with one fixture override and retain both diagnostic streams. */
 function captureGate(dir: string, runtime: Parameters<typeof runCoverageGate>[2]) {
   return captureOutput(() => Promise.resolve(runCoverageGate(dir, "ignore", runtime)));

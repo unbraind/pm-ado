@@ -4,7 +4,7 @@
  * Runs `node --test` with the runtime's built-in V8 coverage against the
  * TypeScript sources directly (Node executes `.ts` natively, so the reported
  * line numbers are the ones an author edits, not compiled output), enforces a
- * per-dimension threshold, then runs the statement coverage tests with
+ * per-dimension threshold, and runs the statement coverage tests with
  * independent Istanbul AST counters and enforces the statement threshold.
  * Each report must account for the configured source files on disk.
  *
@@ -281,22 +281,13 @@ function collectSources(rootDir: string, target: string, skipDirs: Set<string>):
 }
 
 /**
- * Measure AST statements in a separate instrumented run, preserving Node's V8
- * measurements from the original run. Every required source must contribute a
- * valid statement map and counters; absent or corrupt worker reports fail closed.
- * Counts are merged across test workers and compared without percentage rounding.
- * The generated preload substitutes only the enumerated sources and writes each
- * worker's counters at exit. Reports are reset before every run, including failures.
+ * Prepare a fresh Istanbul run with a preload that instruments only the
+ * enumerated sources and writes each worker's counters at exit.
  */
-function runStatementCoverage(
+function prepareStatementCoverage(
   rootDir: string,
   required: readonly string[],
-  threshold: number,
-  stdio: "inherit" | "ignore",
-  runner: CommandInvocation,
-  tests: readonly string[],
-  env: NodeJS.ProcessEnv,
-): number {
+): { reportDir: string; preloadOption: string; env: NodeJS.ProcessEnv } {
   const reportDir = join(rootDir, "coverage", "statements");
   rmSync(reportDir, { recursive: true, force: true });
   mkdirSync(reportDir, { recursive: true });
@@ -331,22 +322,71 @@ process.on("exit", () => {
   writeFileSync(join(reportDir, process.pid + ".json"), JSON.stringify(globalThis.__coverage__ ?? {}));
 });
 `);
-  const preloadUrl = pathToFileURL(preload).href;
   // Pass the URL only through NODE_OPTIONS: shells can expand percent escapes
   // even inside double quotes, and descendants need this same preload anyway.
+  return {
+    reportDir,
+    preloadOption: ` --import=${JSON.stringify(pathToFileURL(preload).href)}`,
+    env: { PM_ADO_STATEMENT_SOURCES: sourcesPath, PM_ADO_STATEMENT_REPORT_DIR: reportDir },
+  };
+}
+
+/** Run Istanbul after native coverage for configurations without stress shards. */
+function runStatementCoverage(
+  rootDir: string,
+  stdio: "inherit" | "ignore",
+  runner: CommandInvocation,
+  tests: readonly string[],
+  env: NodeJS.ProcessEnv,
+  statements: ReturnType<typeof prepareStatementCoverage>,
+): number {
   const result = spawnSync(runner.executable, [...runner.args, "--test", "--test-concurrency=2", ...tests], {
     cwd: rootDir,
     stdio,
     shell: runner.shell ?? false,
-    env: { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ""} --import=${JSON.stringify(preloadUrl)}`, PM_ADO_STATEMENT_SOURCES: sourcesPath, PM_ADO_STATEMENT_REPORT_DIR: reportDir },
+    env: { ...env, ...statements.env, NODE_OPTIONS: (env.NODE_OPTIONS ?? "") + statements.preloadOption },
   });
   if (result.error) {
     console.error(`coverage-gate: failed to start the statement runner: ${result.error.message}`);
     return 1;
   }
-  if (result.status !== 0) return result.status ?? 1;
+  return result.status ?? 1;
+}
 
+/** Schedule a serial Istanbul suite in one slot of the native two-worker queue. */
+function prepareStatementShard(
+  rootDir: string,
+  runner: CommandInvocation,
+  tests: readonly string[],
+  statements: ReturnType<typeof prepareStatementCoverage>,
+): string {
+  const shard = join("coverage", "stress", "stress-statements.test.mjs");
+  const args = [...runner.args, "--test", "--test-concurrency=1", ...tests];
+  // Only Istanbul descendants use the preload. NODE_V8_COVERAGE is empty
+  // in that subtree so its transformed sources cannot feed the native report.
+  writeFileSync(join(rootDir, shard), `
+import { spawnSync } from "node:child_process";
+const { NODE_TEST_CONTEXT, NODE_TEST_WORKER_ID, ...env } = process.env;
+const result = spawnSync(${JSON.stringify(runner.executable)}, ${JSON.stringify(args)}, {
+  env: {
+    ...env,
+    ...${JSON.stringify(statements.env)},
+    NODE_V8_COVERAGE: "",
+    NODE_OPTIONS: (env.NODE_OPTIONS ?? "") + ${JSON.stringify(statements.preloadOption)},
+  },
+  shell: ${JSON.stringify(runner.shell)},
+  stdio: "inherit",
+});
+if (result.error) throw result.error;
+process.exitCode = result.status ?? 1;
+`);
+  return shard;
+}
+
+/** Enforce the independent AST counters and the same required source inventory. */
+function checkStatementCoverage(rootDir: string, required: readonly string[], threshold: number, reportDir: string): number {
   const coverage = istanbulCoverage.createCoverageMap({});
+  const sourcePaths = new Set(required.map((file) => join(rootDir, file)));
   try {
     const reports = readdirSync(reportDir).filter((file) => /^\d+\.json$/.test(file));
     if (reports.length === 0) throw new Error("no statement report was written");
@@ -360,7 +400,7 @@ process.on("exit", () => {
           throw new Error("invalid or missing statement data");
         }
       }
-      coverage.merge(Object.fromEntries(Object.entries(data).filter(([path]) => Object.hasOwn(sources, path))));
+      coverage.merge(Object.fromEntries(Object.entries(data).filter(([path]) => sourcePaths.has(path))));
     }
     for (const file of required) {
       if (!coverage.files().includes(join(rootDir, file))) throw new Error(`missing statement data for ${file}`);
@@ -516,6 +556,10 @@ export function runCoverageGate(
 
   const runner = runtime.runner ?? { executable: process.execPath, args: [] };
   const stress = prepareStressShards(rootDir, config.stressTests ?? []);
+  const statementRunner = runtime.statementRunner ?? runner;
+  const statementTests = [...stress.skips, ...config.tests];
+  const statements = stress.files.length > 0 ? prepareStatementCoverage(rootDir, required) : undefined;
+  if (statements) stress.files.push(prepareStatementShard(rootDir, statementRunner, statementTests, statements));
   const result = spawnSync(
     runner.executable,
     [
@@ -609,11 +653,15 @@ export function runCoverageGate(
     return 1;
   }
 
-  // The AST pass independently covers the same required source inventory.
-  const statementCode = runStatementCoverage(
-    rootDir, required, config.thresholds.statements, stdio, runtime.statementRunner ?? runner,
-    [...stress.skips, ...config.tests], { ...cleanEnv, TZ: "UTC" },
-  );
+  // Projects without stress workers still run Istanbul after native coverage.
+  const statementReport = statements ?? prepareStatementCoverage(rootDir, required);
+  if (!statements) {
+    const statementCode = runStatementCoverage(
+      rootDir, stdio, statementRunner, statementTests, { ...cleanEnv, TZ: "UTC" }, statementReport,
+    );
+    if (statementCode !== 0) return statementCode;
+  }
+  const statementCode = checkStatementCoverage(rootDir, required, config.thresholds.statements, statementReport.reportDir);
   if (statementCode !== 0) return statementCode;
 
   console.log(`\ncoverage-gate: ${required.length} source file(s) reported, thresholds met.`);

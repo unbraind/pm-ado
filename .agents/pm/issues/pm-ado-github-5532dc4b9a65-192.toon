@@ -1,13 +1,18 @@
 id: pm-ado-github-5532dc4b9a65-192
-title: Quick CI test job takes up to 28 of its 30 minutes and timed out on release PR #191
+title: Run the long model matrices only in CI Deep so quick CI test jobs finish in about 6 of their 30 minutes
 description: "GH issue #192: https://github.com/unbraind/pm-ado/issues/192 · author @unbraind · created 2026-12-15T03:46:27Z · updated 2026-12-15T08:11:45Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#192","github_author:unbraind"
 created_at: "2026-12-15T03:46:27Z"
-updated_at: "2026-12-15T12:14:21.337Z"
+updated_at: "2026-12-15T12:27:31.589Z"
+closed_at: "2026-12-15T12:27:06.797Z"
+completed_at: "2026-12-15T12:27:06.797Z"
 author: pm-github
+resolution: Implemented and merged in #195 (9730063).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #195 as 9730063; checks successful at head 6b64ee1: CodeQL, codeql, quick-release-windows, test (22), test (26)."
 comments[11]{created_at,author,text}:
   "2026-12-15T08:53:48.881Z",codex-agent,"Reproduced from GitHub Actions. Release PR #191 attempt 2 cancelled Node 22 at 30m06s; Node 26 passed at 13m38s. The final #188 PR run, with the same test and workflow code as main 4750a47, passed in 27m25s (Node 22) and 20m29s (Node 26). The exact main CI Deep run 49500830848 is in progress. For baseline run 49479889745, the two-sided model took 43m13s, 71m38s, 48m12s and 49m41s for 22/npm, 22/Bun, 26/npm and 26/Bun, respectively. Plan: remove the measured matrix/model cases only from hosted quick selection and use the idle V8 worker time for the independent Istanbul pass within each full Deep leg. Keep both coverage thresholds and seed histories."
   "2026-12-15T09:00:51.982Z",codex-agent,"Reporter totals for all 31 quick test files show sync.test.ts dominated at 24m00s and 17m13s on 22 and 26; the selected cases accounted for 18m44s and 13m24s. The next slowest file was packed install at 2m44s and 2m14s. Exact-main Deep run 49500830848 was superseded by tracker-only main  c40611c before timers completed. The baseline 49479889745 used identical test and workflow code. Kept all packed npm/Bun coverage in quick CI, all seed histories in Deep, and both original job timeouts."
@@ -32,6 +37,7 @@ docs[3]{path,scope}:
   docs/ci-tiers.md,project
   docs/node26-ci-timeout.md,project
   docs/statement-coverage.md,project
+close_reason: "Delivered by #195 \"Restore headroom in quick CI and CI Deep\" (merged as 9730063). Checks successful at the PR head 6b64ee1: CodeQL, codeql, quick-release-windows, test (22), test (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-15T03:46:27Z"

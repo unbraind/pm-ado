@@ -4,12 +4,17 @@
 
 ### Fixed
 
+- Run the long model matrices only in CI Deep so quick CI test jobs finish in about 6 of their 30 minutes ([pm-ado-github-5532dc4b9a65-192](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-192.toon))
 - Isolate the empty-release changelog fixture from Daily Release re-prepare date pins ([pm-ado-07rz](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-07rz.toon))
 - Run each seeded sync model once in the CI Deep coverage gate so every matrix job finishes inside its limit ([pm-ado-github-5532dc4b9a65-184](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-184.toon))
 
 ### Other
 
 - Prune or archive settled PATCH intents so sync recovery cost stops growing with every PATCH ([pm-ado-04v5](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/tasks/pm-ado-04v5.toon))
+
+### Dependencies
+
+- Bump the dependencies group with 2 updates ([#197](https://github.com/unbraind/pm-ado/pull/197))
 
 ## 2026.12.14 - 2026-12-15
 

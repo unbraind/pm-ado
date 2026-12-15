@@ -4,11 +4,30 @@ description: "CodeRabbit on #46 (thread PRRT_kwDOUMUq186yVn6l): each distinct PA
 type: Task
 status: open
 priority: 2
-tags[3]: journal,performance,sync
+tags[4]: "gh:unbraind/pm-ado#185",journal,performance,sync
 created_at: "2026-11-01T00:03:04.186Z"
-updated_at: "2026-11-02T00:27:24.212Z"
+updated_at: "2026-12-15T00:34:44.946Z"
 author: claude-orchestrator
 acceptance_criteria: Archive or prune only after durable per-key agreement witnesses settle every scalar and relation written by the intent; unrelated divergent keys and global ado_rev do not prevent settlement. Keep all proof still needed by any key. Crash tests at every journal and publication boundary preserve recovery evidence. Recovery cost is bounded by unsettled intents.
-comments[1]{created_at,author,text}:
+comments[8]{created_at,author,text}:
   "2026-11-02T00:27:12.542Z",codex-sol,"PR46 review clarification: updated the active description against pinned SDK 2026.10.27 and current code. Earlier comments/history remain historical evidence and do not describe the current safety policy."
+  "2026-12-14T23:23:16.656Z",codex-agent,"Issue #185 points to this existing task. The current planner reads every active journal JSON before filtering; first capture a command-level baseline, then exercise durable per-key settlement, archived exact replay, and crash/peer rows on non-Git trackers."
+  "2026-12-14T23:27:55.983Z",codex-agent,"Baseline, scripts/benchmark-sync-outbox.ts (settled/unresolved counts; first apply and five-preview median in ms): 10/10 1383/21; 100/10 1535/44; 1000/10 5274/262; 5000/10 23272/1286; 10/100 1898/37; 10/1000 12767/407; 10/5000 26786/1521. Legacy file populations held on a scratch non-Git tracker; timing excludes seeding. Archive only a proven PATCH covered by durable per-key agreement, keep exact replay at the original key, and leave dry-run read-only."
+  "2026-12-14T23:35:33.644Z",codex-agent,"The initial crash matrix passed 24 cases, including active-plus-archive and archive-only crash states and a second process editing the same tracker at the pause. The implementation uses the same scoped intent lease for dispatch and retirement, reads archived acceptance only by the original intent key, and never modifies a dry-run journal. Partial scalar and graph witnesses are tested separately."
+  "2026-12-14T23:42:28.835Z",codex-agent,"Behavioral revert proofs in disposable copies with committed output rebuilt for mutations: the original implementation failed all three migration, successive-witness and archive-validation tests; bypassing the relation witness failed the partial-relations matrix at the active-retention assertion; moving unlink ahead of archive publication failed seven settled-boundary checks; disabling archive lookup failed exact-replay validation. The fixed relation matrix and successive witness cases pass, and packed npm/Bun cases exercise JSON/TOON and migration through the real launchers."
+  "2026-12-14T23:52:40.553Z",codex-agent,"Final benchmark, scripts/benchmark-sync-outbox.ts. For settled/unresolved counts, median preview before→after and median applying sync before→after in ms: 10/10 84→40 and 126→157; 100/10 100→40 and 190→97; 1000/10 971→25 and 1456→69; 5000/10 3974→28 and 6061→83; 10/100 166→85 and 182→99; 10/1000 3352→1095 and 2030→442; 10/5000 6830→3277 and 7710→1656. The baseline uses unchanged source with legacy files. The steady-state after run uses the script’s --archived fixture. The separate applying migration run moved 5000 settled records in 304189 ms under shared-host load, then previewed in 44 ms. Unselected legacy items migrate when an applying command visits them."
+  "2026-12-15T00:31:41.800Z",codex-agent,"Local targeted gate passed 957/957 with zero skips, using the existing quick profile and two workers. The two sync models ran 50 and 52 cases locally; the full 500 and 512 counts are preserved. The final PM-linked run passed 29/29. The separate 2026.12.14 release-base build passed 17/17 packed and public API cases under Node and Bun. Rebase the work onto the version-only release update and regenerate the changelog there."
+  "2026-12-15T00:34:41.725Z",codex-agent,"Rebased on the 2026.12.14 release. The rebuilt dist, package manifest and package metadata match the release-base probe byte for byte. Typecheck, build, test compilation, lint, duplication (zero clone pairs), and docstrings (144 declarations) passed. The focused archive regression rerun on the rebased worktree passed 29/29 with zero skips."
+files[5]{path,scope}:
+  scripts/benchmark-sync-outbox.ts,project
+  sync-outbox.ts,project
+  sync.ts,project
+  test/packed-install-shapes.test.ts,project
+  test/sync.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "node --test --test-concurrency=2 --test-name-pattern=\"PATCH settlement matrix|settled PATCH legacy migration|settled PATCH keeps successive|PATCH archive validates\" test/sync.test.ts",project,480,codex-agent,"2026-12-14T23:39:44.920Z",local_mutation,fix/outbox-recovery-bound-1215
+docs[2]{path,scope}:
+  docs/sync-recovery.md,project
+  docs/sync.md,project
+github_url: "https://github.com/unbraind/pm-ado/issues/185"
 body: ""

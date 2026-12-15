@@ -120,6 +120,8 @@ interface Entry {
   remote?: AdoWorkItem;
   /** Validated remote precondition shared by preview and dispatch, including recovery. */
   revision?: number;
+  /** Durable per-key agreement inspected before planning. */
+  base?: Values;
   /** Desired agreed canonical values. */
   values: Values;
   /** Recognized remote links to import after field operations. */
@@ -665,6 +667,7 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
       const minimum = Math.max(0, ...Object.values(readBaseRevisions(storedBase)), observed.get(local.id) ?? 0);
       if (remote.rev < minimum) throw new CommandError("Azure returned an older revision than durable local recovery; re-read both trackers", EXIT_CODE.conflict);
       const base = storedBase;
+      entry.base = base;
       const effect = effects.get(local.id);
       const relationEffect = fieldEffect("relations", readBaseRevisions(base), effect ?? []);
       // A proven PATCH authorizes only the graph it actually accepted, never a later local edit.
@@ -724,6 +727,9 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
     }
     // Reject edits made during planning before creating neighboring items or retiring any intent.
     if (!dryRun) for (const entry of entries) if (entry.local !== undefined) await writes.assertCurrent(entry.local.id);
+    if (!dryRun) for (const { local, remote, base } of entries) {
+      if (local !== undefined && remote !== undefined) await outbox.settlePatches(local.id, remote.id, base);
+    }
     if (conflicts.length) return conflictResult();
     const pulled = entries.filter((entry) => entry.pullRelations && entry.remote !== undefined && (mode === "sync" || entry.local !== undefined)).map((entry) => entry.remote!);
     if (pulled.length) {
@@ -842,6 +848,7 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
             if (field.length || unset !== undefined) await persist(local!.id, { field, unset, message: "Azure read-back agreement" }, "agreement");
             if (revision !== undefined) localPlans.delete(local!.id);
           } });
+        await outbox.settlePatches(local!.id, remote!.id, agreement.base);
         if (agreement.differences.length) conflicts.push({ pm_id: local!.id, ado_id: remote!.id,
           stored_rev: local!.ado_rev, remote_rev: agreement.remote.revision,
           fields: Object.fromEntries(agreement.differences.map((key) => [key, { base: agreement.base[key], local: agreement.local.values[key], remote: agreement.remote.values[key] }])) });

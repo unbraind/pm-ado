@@ -161,6 +161,10 @@ intents and scoped operation markers; retries resolve pending export ownership
 before import pairing. See [conditional commits and recovery](sync-recovery.md)
 for the dispatch-ambiguity boundary and fault matrix.
 
+Settled PATCH intents move out of the active journal after read-back agreement
+covers every field and the complete patched relation set. Exact retries still
+use their original accepted response.
+
 ## Preview and conflict receipts
 
 `--dry-run` performs the WIQL/batch reads needed for a real plan and returns item

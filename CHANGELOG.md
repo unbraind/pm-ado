@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Isolate the empty-release changelog fixture from Daily Release re-prepare date pins ([pm-ado-07rz](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-07rz.toon))
+- Run the CI Deep coverage gate in one pass so every matrix job finishes inside its limit ([pm-ado-github-5532dc4b9a65-184](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-184.toon))
 - Adopt the canonical fleet ESLint and duplication gates ([pm-ado-quality-gates-165](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-quality-gates-165.toon))
 - Adapt the empty-release fixture to pm-changelog's pending-only check contract ([pm-ado-github-5532dc4b9a65-154](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-154.toon))
 - Make coverage and packed-install diagnostic test links portable ([pm-ado-github-5532dc4b9a65-151](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-151.toon))

@@ -124,7 +124,7 @@ jobs:
       - name: Engines floor tests
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 22
         run: |
-          npm test
+          npm run test:ci
           npm run verify:release-publish-attestation
 
       # CI Deep and release:check own the native V8 and independent Istanbul

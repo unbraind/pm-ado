@@ -4,7 +4,7 @@
  * Runs `node --test` with the runtime's built-in V8 coverage against the
  * TypeScript sources directly (Node executes `.ts` natively, so the reported
  * line numbers are the ones an author edits, not compiled output), enforces a
- * per-dimension threshold, then runs the statement coverage tests with
+ * per-dimension threshold, and runs the statement coverage tests with
  * independent Istanbul AST counters and enforces the statement threshold.
  * Each report must account for the configured source files on disk.
  *
@@ -112,6 +112,26 @@ interface TsConfig {
   readonly compilerOptions?: { readonly outDir?: string; readonly rootDir?: string };
 }
 
+/** Give quiet callers a diagnostic for every unsuccessful child process. */
+function runnerExitCode(result: ReturnType<typeof spawnSync>, label: string): number {
+  if (result.error) {
+    console.error(`coverage-gate: failed to start the ${label}: ${result.error.message}`);
+    return 1;
+  }
+  if (result.status === 0) return 0;
+  const reason = result.status === null ? `was terminated by ${result.signal}` : `exited with code ${result.status}`;
+  console.error(`coverage-gate: the ${label} ${reason}.`);
+  return result.status ?? 1;
+}
+
+/** Report subprocess failures from generated test workers as well as direct runners. */
+const SHARD_EXIT = `if (result.error) throw result.error;
+if (result.status !== 0) {
+  const reason = result.status === null ? "was terminated by " + result.signal : "exited with code " + result.status;
+  console.error("coverage-gate: the " + label + " " + reason + ".");
+}
+process.exitCode = result.status ?? 1;`;
+
 /** Prepare test files that each run one named stress case in a coverage descendant. */
 function prepareStressShards(rootDir: string, tests: NonNullable<CoverageGateConfig["stressTests"]>): { files: string[]; skips: string[] } {
   const files: string[] = [];
@@ -150,12 +170,12 @@ export default async function* requireTest(events) {
     writeFileSync(join(rootDir, shard), `
 import { spawnSync } from "node:child_process";
 const { NODE_TEST_CONTEXT, NODE_TEST_WORKER_ID, ...env } = process.env;
+const label = ${JSON.stringify(`V8 stress shard for ${name}`)};
 const result = spawnSync(process.execPath, ${JSON.stringify(args)}, {
   env: { ...env, PM_ADO_STRESS_TEST: ${JSON.stringify(name)} },
   stdio: "inherit",
 });
-if (result.error) throw result.error;
-process.exitCode = result.status ?? 1;
+${SHARD_EXIT}
 `);
     files.push(shard);
     skips.push(`--test-skip-pattern=${pattern}`);
@@ -281,22 +301,13 @@ function collectSources(rootDir: string, target: string, skipDirs: Set<string>):
 }
 
 /**
- * Measure AST statements in a separate instrumented run, preserving Node's V8
- * measurements from the original run. Every required source must contribute a
- * valid statement map and counters; absent or corrupt worker reports fail closed.
- * Counts are merged across test workers and compared without percentage rounding.
- * The generated preload substitutes only the enumerated sources and writes each
- * worker's counters at exit. Reports are reset before every run, including failures.
+ * Prepare a fresh Istanbul run with a preload that instruments only the
+ * enumerated sources and writes each worker's counters at exit.
  */
-function runStatementCoverage(
+function prepareStatementCoverage(
   rootDir: string,
   required: readonly string[],
-  threshold: number,
-  stdio: "inherit" | "ignore",
-  runner: CommandInvocation,
-  tests: readonly string[],
-  env: NodeJS.ProcessEnv,
-): number {
+): { reportDir: string; preloadOption: string; env: NodeJS.ProcessEnv } {
   const reportDir = join(rootDir, "coverage", "statements");
   rmSync(reportDir, { recursive: true, force: true });
   mkdirSync(reportDir, { recursive: true });
@@ -331,22 +342,68 @@ process.on("exit", () => {
   writeFileSync(join(reportDir, process.pid + ".json"), JSON.stringify(globalThis.__coverage__ ?? {}));
 });
 `);
-  const preloadUrl = pathToFileURL(preload).href;
   // Pass the URL only through NODE_OPTIONS: shells can expand percent escapes
   // even inside double quotes, and descendants need this same preload anyway.
+  return {
+    reportDir,
+    preloadOption: ` --import=${JSON.stringify(pathToFileURL(preload).href)}`,
+    env: { PM_ADO_STATEMENT_SOURCES: sourcesPath, PM_ADO_STATEMENT_REPORT_DIR: reportDir },
+  };
+}
+
+/** Run Istanbul after native coverage for configurations without stress shards. */
+function runStatementCoverage(
+  rootDir: string,
+  stdio: "inherit" | "ignore",
+  runner: CommandInvocation,
+  tests: readonly string[],
+  env: NodeJS.ProcessEnv,
+  statements: ReturnType<typeof prepareStatementCoverage>,
+): number {
   const result = spawnSync(runner.executable, [...runner.args, "--test", "--test-concurrency=2", ...tests], {
     cwd: rootDir,
     stdio,
     shell: runner.shell ?? false,
-    env: { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ""} --import=${JSON.stringify(preloadUrl)}`, PM_ADO_STATEMENT_SOURCES: sourcesPath, PM_ADO_STATEMENT_REPORT_DIR: reportDir },
+    env: { ...env, ...statements.env, NODE_OPTIONS: (env.NODE_OPTIONS ?? "") + statements.preloadOption },
   });
-  if (result.error) {
-    console.error(`coverage-gate: failed to start the statement runner: ${result.error.message}`);
-    return 1;
-  }
-  if (result.status !== 0) return result.status ?? 1;
+  return runnerExitCode(result, "statement runner");
+}
 
+/** Schedule a serial Istanbul suite in one slot of the native two-worker queue. */
+function prepareStatementShard(
+  rootDir: string,
+  runner: CommandInvocation,
+  tests: readonly string[],
+  statements: ReturnType<typeof prepareStatementCoverage>,
+): string {
+  const shard = join("coverage", "stress", "stress-statements.test.mjs");
+  const args = [...runner.args, "--test", "--test-concurrency=1", ...tests];
+  // Node copies NODE_V8_COVERAGE into spawn environments that omit it.
+  // Remove it in this isolated worker so the Istanbul subtree receives
+  // neither a native destination nor an empty path to use during cleanup.
+  writeFileSync(join(rootDir, shard), `
+import { spawnSync } from "node:child_process";
+delete process.env.NODE_V8_COVERAGE;
+const { NODE_TEST_CONTEXT, NODE_TEST_WORKER_ID, ...env } = process.env;
+const label = "Istanbul statement shard";
+const result = spawnSync(${JSON.stringify(runner.executable)}, ${JSON.stringify(args)}, {
+  env: {
+    ...env,
+    ...${JSON.stringify(statements.env)},
+    NODE_OPTIONS: (env.NODE_OPTIONS ?? "") + ${JSON.stringify(statements.preloadOption)},
+  },
+  shell: ${JSON.stringify(runner.shell)},
+  stdio: "inherit",
+});
+${SHARD_EXIT}
+`);
+  return shard;
+}
+
+/** Enforce the independent AST counters and the same required source inventory. */
+function checkStatementCoverage(rootDir: string, required: readonly string[], threshold: number, reportDir: string): number {
   const coverage = istanbulCoverage.createCoverageMap({});
+  const sourcePaths = new Set(required.map((file) => join(rootDir, file)));
   try {
     const reports = readdirSync(reportDir).filter((file) => /^\d+\.json$/.test(file));
     if (reports.length === 0) throw new Error("no statement report was written");
@@ -360,7 +417,7 @@ process.on("exit", () => {
           throw new Error("invalid or missing statement data");
         }
       }
-      coverage.merge(Object.fromEntries(Object.entries(data).filter(([path]) => Object.hasOwn(sources, path))));
+      coverage.merge(Object.fromEntries(Object.entries(data).filter(([path]) => sourcePaths.has(path))));
     }
     for (const file of required) {
       if (!coverage.files().includes(join(rootDir, file))) throw new Error(`missing statement data for ${file}`);
@@ -513,9 +570,16 @@ export function runCoverageGate(
   // files, exits 0, and writes no coverage report — so the gate fails with
   // "no coverage report was written" instead of measuring anything.
   const { NODE_TEST_CONTEXT: _dropCtx, NODE_TEST_WORKER_ID: _dropWid, ...cleanEnv } = process.env;
+  // Preserve a real parent destination for native descendants. An empty
+  // destination would make Node attempt mkdir("") before returning its report.
+  if (cleanEnv.NODE_V8_COVERAGE === "") delete cleanEnv.NODE_V8_COVERAGE;
 
   const runner = runtime.runner ?? { executable: process.execPath, args: [] };
   const stress = prepareStressShards(rootDir, config.stressTests ?? []);
+  const statementRunner = runtime.statementRunner ?? runner;
+  const statementTests = [...stress.skips, ...config.tests];
+  const statements = stress.files.length > 0 ? prepareStatementCoverage(rootDir, required) : undefined;
+  if (statements) stress.files.push(prepareStatementShard(rootDir, statementRunner, statementTests, statements));
   const result = spawnSync(
     runner.executable,
     [
@@ -553,19 +617,13 @@ export function runCoverageGate(
     },
   );
 
-  if (result.error) {
-    console.error(`coverage-gate: failed to start the test runner: ${result.error.message}`);
-    return 1;
-  }
-
   // Surface a runner failure before touching the report at all. A failing
   // suite, an unmet threshold, or a test file that will not load can each leave
   // the lcov output absent or incomplete, and every diagnostic below would then
   // describe a coverage-configuration problem the author does not have —
   // burying the test failure they need to act on.
-  if (result.status !== 0) {
-    return result.status ?? 1;
-  }
+  const nativeCode = runnerExitCode(result, "test runner");
+  if (nativeCode !== 0) return nativeCode;
 
   /**
    * Source files the run actually reported on, read back from the lcov output.
@@ -609,11 +667,15 @@ export function runCoverageGate(
     return 1;
   }
 
-  // The AST pass independently covers the same required source inventory.
-  const statementCode = runStatementCoverage(
-    rootDir, required, config.thresholds.statements, stdio, runtime.statementRunner ?? runner,
-    [...stress.skips, ...config.tests], { ...cleanEnv, TZ: "UTC" },
-  );
+  // Projects without stress workers still run Istanbul after native coverage.
+  const statementReport = statements ?? prepareStatementCoverage(rootDir, required);
+  if (!statements) {
+    const statementCode = runStatementCoverage(
+      rootDir, stdio, statementRunner, statementTests, { ...cleanEnv, TZ: "UTC" }, statementReport,
+    );
+    if (statementCode !== 0) return statementCode;
+  }
+  const statementCode = checkStatementCoverage(rootDir, required, config.thresholds.statements, statementReport.reportDir);
   if (statementCode !== 0) return statementCode;
 
   console.log(`\ncoverage-gate: ${required.length} source file(s) reported, thresholds met.`);

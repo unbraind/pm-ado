@@ -26,18 +26,27 @@ separate worker during that pass. Native V8 collects coverage from those workers
 Node children. Each shard reports the named test result and fails if the case
 fails, is skipped, or cannot be found.
 
-A second pass runs the other tests with independent Istanbul AST counters over
-the same enumerated TypeScript sources after native type stripping. Its generated
-preload substitutes only configured sources. Node child processes inherit the
-preload, so their launcher coverage counts too. Each worker writes counters at
-exit. The gate merges those counters and filters unrelated source records out
-of its summary. The statement pass must reach its threshold on its own.
+A separate pass runs the other tests with independent Istanbul AST counters over
+the same enumerated TypeScript sources after native type stripping. When stress
+cases are configured, this pass uses a serial shard in the same two-worker queue,
+scheduled after the stress shards. Configurations without stress cases run the
+statement pass after V8. The generated preload substitutes only configured
+sources and is inherited by Node child processes. The isolated Istanbul worker
+removes `NODE_V8_COVERAGE` from its own environment before spawning the suite.
+Node would propagate a nonempty value from the worker into its children.
+An empty value would make a nested V8 test runner try to create an empty path
+during cleanup. A gate invoked with an empty value drops it before starting
+native coverage. A valid parent coverage destination remains available to
+native descendants.
+Each worker writes counters at exit. The gate merges those counters, filters
+unrelated records out of the report and enforces the statement threshold independently.
 
 Missing statement maps/counters, missing required sources, invalid counters,
 invalid JSON and missing reports fail closed, including at a zero threshold.
 Statement reports are cleared before the measurement starts, and old reports
 cannot rescue a runner that writes nothing. Startup, suite and signal failures
-stop the gate. Existing Node options are preserved. Counts are compared without
+stop the gate with a diagnostic identifying the failing runner and its outcome.
+Existing Node options are preserved. Counts are compared without
 rounding: the exact measured threshold passes, a fraction above it fails.
 
 `coverage/statements/summary.json` stores the independent aggregate;

@@ -1,17 +1,24 @@
 # Fleet CI v2
 
 Required checks remain `test (22)` and `test (26)`. PRs and dispatch use
-GitHub-hosted runners, quick deterministic seed prefixes, cancellation and 30 minute
-job limits. Main pushes, dispatch and nightly 02:41 UTC run four distinct deep
-jobs: Node 22/26 × npm/Bun, one full gate each, with 120 minute limits and scale 3.
+GitHub-hosted runners, quick deterministic seed prefixes, cancellation and 30-minute
+job limits. The job target is about 18 minutes. Both Node jobs use `test:ci`
+to defer the longest sync boundary matrices, mapping sweep and two seeded
+models to the existing full-depth validation. Ordinary `npm test` still
+selects the whole suite.
+
+Main pushes, dispatch and nightly 02:41 UTC run four distinct deep jobs
+on Node 22/26 × npm/Bun, one full gate each, with 120-minute limits and scale 3.
+The Deep job target is about 90 minutes.
 The local pool is used unless PM_LOCAL_DEEP is off. Local npm cache is persistent;
 Bun is preinstalled and its version is logged.
 
 Each Deep leg runs the 512-sequence two-sided model and the 500-sequence
 import/export/sync model once at full depth. Each model starts in its own V8
-worker. The independent Istanbul statement pass runs the other tests and
-enforces the same source inventory and 100% threshold as before. Both package
-managers use the same coverage configuration. [Coverage reports and enforcement](statement-coverage.md).
+worker. The independent Istanbul statement pass runs the other tests in a
+serial shard that shares the two-worker queue with native V8. It can start as
+soon as the shorter model finishes. Both package managers use the same source
+inventory and 100% thresholds. [Coverage reports and enforcement](statement-coverage.md).
 
 Daily Release prepares at 03:23 UTC and reconciles release intent hourly at
 minute 41. The pinned pm-ops caller uses `release:check:quick` for preparation
@@ -34,7 +41,7 @@ also checks the immutable upstream workflow source.
 | --- | --- | --- | --- | --- |
 | npm ci, strict pm health and merge drivers | install | yes | yes | yes |
 | Build and committed dist drift | yes | yes | — | yes |
-| Tests / property sequences | quick | quick coverage | applicable docs suites | full |
+| Tests / property sequences | quick hosted selection | quick hosted selection | applicable docs suites | full |
 | Typecheck, docstrings | — | release gate | — | release gate |
 | Coverage (100% statements/lines/branches/functions) | — | — | — | full |
 | Production audit and pack dry run | — | yes | pack dry run | yes |
@@ -49,10 +56,10 @@ also checks the immutable upstream workflow source.
 | CodeQL (not required) | separate workflow, code paths | separate workflow | filtered | main code paths + unchanged weekly schedule |
 
 The docs path includes SDK documentation tests, tracker-command audits, package dry run and release/license contracts, in addition to identity and changelog.
-There is no lint script. No original gate is removed; exhaustive coverage remains
-after merge. Packed acceptance already proves Bun and bunx installation paths;
-the extra smoke only installs the graph. Test depth defaults to full; quick uses
-one tenth rounded up, at least 25, retaining seed order. Small exhaustive matrices
+The Node 26 job runs lint through `ci:quick`. Packed acceptance exercises Bun
+and bunx installation paths. The extra smoke installs the graph. Test depth
+defaults to full. Quick depth uses one tenth rounded up, at least 25, retaining
+seed order. Small exhaustive matrices
 and product size boundaries are unchanged. Scaled packed watchdogs validate a
 finite positive factor before launching children and round up milliseconds.
 The adversarial URL timing check is a harness regression budget, not a product SLA.
@@ -63,6 +70,39 @@ full depth is deliberately not run on the overloaded development host.
 Supersedes wave-1 PR #109; that PR remains open. Companion: pm-cli-website-dyhg.
 
 ## Measurements
+
+### CI headroom baseline
+
+On release PR #191, attempt 2 cancelled Node 22 at 30m06s while Node 26
+passed in 13m38s. The Node 22 rerun passed in 18m18s.
+[Release CI attempts](https://github.com/unbraind/pm-ado/actions/runs/49449346654/attempts/2).
+
+The final #188 PR run has the same tree as the merge at `4750a47`. Job times
+are start-to-completion. File figures sum the reported durations of top-level
+tests, including their subtests, so file figures from overlapping workers
+need not add up to elapsed job time.
+[Final #188 quick run](https://github.com/unbraind/pm-ado/actions/runs/49494942427).
+
+| Quick job | Elapsed | `sync.test.ts` | Selected stress cases | Next slowest file, `packed-install-shapes.test.ts` |
+| --- | ---: | ---: | ---: | ---: |
+| Node 22 | 27m25s | 24m00s | 18m44s | 2m44s |
+| Node 26 | 20m29s | 17m13s | 13m24s | 2m14s |
+
+The #188 Deep dispatch used the same test and workflow code as the merge.
+The first main run after the merge was superseded by a tracker-only merge
+before its coverage timers completed. Figures from the #188 dispatch show
+the job timestamps and the reported test and statement pass durations.
+[#188 CI Deep run](https://github.com/unbraind/pm-ado/actions/runs/49479889745)
+and [superseded main run](https://github.com/unbraind/pm-ado/actions/runs/49500830848).
+
+| Deep job | Elapsed | 512-sequence test | 500-sequence test | Serial statement pass |
+| --- | ---: | ---: | ---: | ---: |
+| Node 22 / npm | 61m10s | 43m13s | 10m21s | 16m29s |
+| Node 22 / Bun | 99m43s | 71m38s | 17m00s | 26m23s |
+| Node 26 / npm | 65m44s | 48m12s | 11m13s | 16m42s |
+| Node 26 / Bun | 68m46s | 49m41s | 11m38s | 18m10s |
+
+### Original hosted Deep measurements
 
 The first GitHub-hosted run before model sharding had these elapsed job times,
 measured from job start to completion. The native V8 pass alone took about

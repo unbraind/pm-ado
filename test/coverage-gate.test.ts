@@ -674,24 +674,27 @@ test("coverage gate uses default emit paths when tsc output has no compilerOptio
 });
 
 // ---------------------------------------------------------------------------
-// result.status null fallback (line 380)
+// Diagnostics when a subprocess exits unsuccessfully with output ignored
 // ---------------------------------------------------------------------------
 
-test("coverage gate returns 1 when the test runner is killed by a signal", async (t) => {
+test("coverage gate reports the test runner's failure even when runner output is ignored", async (t) => {
   const fixture = createFixture("cg-signal-kill-");
   t.after(fixture.cleanup);
 
   writeRunnableFixture(fixture.dir);
   writeStandardGate(fixture.dir);
 
-  // Fake "node" that kills itself with SIGTERM — spawnSync returns
-  // status: null, signal: 'SIGTERM', error: undefined, so the gate reaches
-  // `result.status ?? 1` and returns the fallback 1.
-  const fakeNode = writeNodeCommand(fixture.dir, "fake-node", 'process.kill(process.pid, "SIGTERM");\n');
-  const { code } = await captureOutput(() => Promise.resolve(runCoverageGate(fixture.dir, "ignore", {
-    runner: { executable: process.execPath, args: [fakeNode] },
-  })));
-  assert.strictEqual(code, 1, "a signal-killed runner should yield exit code 1");
+  for (const [source, status, diagnostic] of [
+    ["process.exit(7);", 7, /test runner exited with code 7/u],
+    ['process.kill(process.pid, "SIGTERM");', 1, /test runner was terminated by SIGTERM/u],
+  ] as const) {
+    const fakeNode = writeNodeCommand(fixture.dir, "fake-node", source);
+    const { code, stderr } = await captureGate(fixture.dir, {
+      runner: { executable: process.execPath, args: [fakeNode] },
+    });
+    assert.equal(code, status);
+    assert.match(stderr, diagnostic);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -832,6 +835,104 @@ test("statement counters merge across real test workers", async (t) => {
   assert.match(result.stdout, /statements 3\/3/);
 });
 
+test("the serial statement shard overlaps native stress and cannot supply V8 coverage", async (t) => {
+  const fixture = createFixture("cg-stress-overlap-");
+  t.after(fixture.cleanup);
+  const stressTest = { file: testPath("src"), name: "stateful stress" };
+  writeSource(fixture.dir, "src", "export function value(flag: boolean) { if (flag) return 42; return 7; }\n");
+  mkdirSync(join(fixture.dir, "test"));
+  const source = [
+    'import assert from "node:assert/strict";',
+    'import { existsSync, writeFileSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'import { setTimeout } from "node:timers/promises";',
+    'import test from "node:test";',
+    'import { value } from "../src.ts";',
+    'test("ordinary case", () => {',
+    '  assert.equal(value(true), 42);',
+    '  if (process.env.PM_ADO_STATEMENT_REPORT_DIR === join(process.cwd(), "coverage", "statements")) {',
+    '    assert.equal(process.env.NODE_V8_COVERAGE, undefined);',
+    '    assert.equal(value(false), 7);',
+    '    writeFileSync("statement-worker-ready", "");',
+    '  }',
+    '});',
+    'test("stateful stress", async () => {',
+    '  assert.ok(process.env.NODE_V8_COVERAGE);',
+    '  for (let attempt = 0; attempt < 200 && !existsSync("statement-worker-ready"); attempt++) await setTimeout(25);',
+    '  assert.ok(existsSync("statement-worker-ready"), "statement worker must run before stress exits");',
+    '  assert.equal(value(false), 7);',
+    '});',
+  ].join("\n");
+  const file = join(fixture.dir, stressTest.file);
+  writeFileSync(file, source);
+  writeStandardGate(fixture.dir, { stressTests: [stressTest] });
+
+  const overlapping = await runGate(fixture.dir);
+  assert.equal(overlapping.code, 0, "Istanbul must finish its fixture while the native stress worker is still running");
+  assert.match(overlapping.stdout, /statements 3\/3 \(100%\)/u);
+
+  rmSync(join(fixture.dir, "statement-worker-ready"));
+  writeFileSync(file, source.replace('  assert.equal(value(false), 7);\n});', '});'));
+  const missingNativeBranch = await runGate(fixture.dir);
+  assert.equal(missingNativeBranch.code, 1, "an Istanbul-only branch must fail the V8 threshold");
+  assert.doesNotMatch(missingNativeBranch.stdout, /thresholds met/u);
+});
+
+test("an Istanbul shard can start a nested fixture gate while its parent collects V8 coverage", async (t) => {
+  const outer = createFixture("cg-parent-coverage-");
+  const inner = createFixture("cg-nested-coverage-");
+  t.after(outer.cleanup);
+  t.after(inner.cleanup);
+  writeRunnableFixture(inner.dir);
+  writeStandardGate(inner.dir);
+  writeSource(outer.dir, "src");
+  mkdirSync(join(outer.dir, "test"));
+  const gate = new URL("../scripts/coverage-gate.ts", import.meta.url).href;
+  const marker = join(outer.dir, "nested-passed");
+  writeFileSync(join(outer.dir, testPath("src")), [
+    'import assert from "node:assert/strict";',
+    'import { writeFileSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'import test from "node:test";',
+    'import { value } from "../src.ts";',
+    `import { runCoverageGate } from ${JSON.stringify(gate)};`,
+    'test("outer coverage exercise", () => {',
+    '  assert.equal(value, 42);',
+    '  if (process.env.PM_ADO_STATEMENT_REPORT_DIR === join(process.cwd(), "coverage", "statements")) {',
+    '    assert.equal(process.env.NODE_V8_COVERAGE, undefined);',
+    '    assert.ok(process.env.NODE_OPTIONS.includes("preload.mjs"));',
+    `    assert.equal(runCoverageGate(${JSON.stringify(inner.dir)}, "ignore"), 0);`,
+    `    writeFileSync(${JSON.stringify(marker)}, "passed");`,
+    '  }',
+    '});',
+    'test("outer V8 stress", () => assert.equal(value, 42));',
+  ].join("\n"));
+  writeStandardGate(outer.dir, { stressTests: [{ file: testPath("src"), name: "outer V8 stress" }] });
+
+  const result = await runGate(outer.dir);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(readFileSync(marker, "utf8"), "passed");
+  assert.match(readFileSync(join(inner.dir, "coverage", "lcov.info"), "utf8"), /SF:.*src\.ts/u);
+  assert.match(readFileSync(join(inner.dir, "coverage", "statements", "summary.json"), "utf8"), /"pct": 100/u);
+});
+
+test("the gate strips a blank inherited V8 destination before starting native coverage", async (t) => {
+  const fixture = createFixture("cg-blank-v8-destination-");
+  t.after(fixture.cleanup);
+  writeRunnableFixture(fixture.dir);
+  writeStandardGate(fixture.dir);
+  const previous = process.env.NODE_V8_COVERAGE;
+  process.env.NODE_V8_COVERAGE = "";
+  try {
+    const result = await runGate(fixture.dir);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(process.env.NODE_V8_COVERAGE, "");
+  } finally {
+    if (previous === undefined) delete process.env.NODE_V8_COVERAGE;
+    else process.env.NODE_V8_COVERAGE = previous;
+  }
+});
+
 /** Run the real gate with one fixture override and retain both diagnostic streams. */
 function captureGate(dir: string, runtime: Parameters<typeof runCoverageGate>[2]) {
   return captureOutput(() => Promise.resolve(runCoverageGate(dir, "ignore", runtime)));
@@ -885,10 +986,14 @@ test("statement runner startup, suite and signal failures stop the gate", async 
   const missing = await captureGate(fixture.dir, { statementRunner: { executable: "missing-statement-runner", args: [] } });
   assert.equal(missing.code, 1);
   assert.match(missing.stderr, /failed to start the statement runner/);
-  for (const [source, status] of [["process.exit(7);", 7], ['process.kill(process.pid, "SIGTERM");', 1]] as const) {
+  for (const [source, status, diagnostic] of [
+    ["process.exit(7);", 7, /statement runner exited with code 7/u],
+    ['process.kill(process.pid, "SIGTERM");', 1, /statement runner was terminated by SIGTERM/u],
+  ] as const) {
     const command = writeNodeCommand(fixture.dir, "failed-statements", source);
     const result = await captureGate(fixture.dir, { statementRunner: { executable: process.execPath, args: [command] } });
     assert.equal(result.code, status);
+    assert.match(result.stderr, diagnostic);
   }
 });
 

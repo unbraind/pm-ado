@@ -1,6 +1,9 @@
 /** Hosted validation runs each suite once; deep and publication gates retain all coverage dimensions. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 import { caller } from "./helpers/release-caller.ts";
@@ -25,7 +28,7 @@ function commands(name: string, ancestors: readonly string[] = [], scripts = man
 test("hosted Node 26 runs the package test suite once without either coverage pass", () => {
   const quick = commands("ci:quick");
   assert.deepEqual(quick.filter((command) => command.includes("node --test")), [
-    "node --test --test-concurrency=2 test/*.test.ts",
+    commands("test:ci").at(-1),
     "node --test --test-concurrency=2 test/hosted/release-workflow-source.test.ts",
   ]);
   assert.ok(quick.every((command) => !/coverage-gate|experimental-test-coverage/.test(command)));
@@ -41,8 +44,34 @@ test("hosted Node 26 runs the package test suite once without either coverage pa
   assert.match(validation[0].if!, /matrix.node-version == 26/);
   const floor = steps.find(step => step.name === "Engines floor tests");
   assert.match(floor?.if ?? "", /matrix.node-version == 22/u);
-  assert.deepEqual(floor?.run?.trim().split("\n"), ["npm test", "npm run verify:release-publish-attestation"]);
+  assert.deepEqual(floor?.run?.trim().split("\n"), ["npm run test:ci", "npm run verify:release-publish-attestation"]);
   assert.ok(steps.every((step) => !step.run?.includes("npm run release:check")));
+});
+
+test("the hosted selector omits only the measured stress families and ordinary npm test still selects everything", (t) => {
+  const command = commands("test:ci").at(-1) ?? "";
+  const filter = /^node --test --test-concurrency=2 --test-skip-pattern="([^"]+)" test\/\*\.test\.ts$/u.exec(command)?.[1];
+  assert.ok(filter, "both hosted Node versions must use a single filtered suite");
+  assert.equal(commands("test").at(-1), "node --test --test-concurrency=2 test/*.test.ts");
+
+  const cases = [
+    "boundary matrix import-close: every REST/local/intent boundary preserves edits or holds an ambiguous create safely",
+    "forward-only boundary matrix sync: every crash and second-process peer edit resumes without rollback or repair",
+    "PATCH settlement matrix settled: crash and peer boundaries preserve the original effect and per-key witnesses",
+    ...manifest.coverageGate.stressTests.map(({ name }) => name),
+    "round-5 all configured mappings and SDK-accepted status spellings choose apply and replay without remote reversal",
+    "ordinary sync regression keeps a boundary matrix example",
+    "packed npm and Bun acceptance",
+  ];
+  const directory = mkdtempSync(join(tmpdir(), "ado-ci-selection-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, "selection.test.mjs");
+  writeFileSync(file, 'import test from "node:test";\n' + cases.map((name, index) =>
+    `test(${JSON.stringify(name)}, () => console.log("executed ${index}"));`).join("\n"));
+  const { NODE_TEST_CONTEXT, NODE_TEST_WORKER_ID, ...env } = process.env;
+  const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap", `--test-skip-pattern=${filter}`, file], { encoding: "utf8", env });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(Array.from(result.stdout.matchAll(/^# executed (\d+)$/gmu), ([, index]) => Number(index)), [6, 7]);
 });
 
 test("CI Deep uses full model depth and Daily Release runs quick-depth npm and Bun coverage", () => {

@@ -2,13 +2,18 @@ id: pm-ado-04v5
 title: Prune or archive settled PATCH intents so sync recovery cost stops growing with every PATCH
 description: "CodeRabbit on #46 (thread PRRT_kwDOUMUq186yVn6l): each distinct PATCH retains a journal file under transactions/pm-ado-sync, so recovery cost grows after settlement. Archive or prune only when every scalar and relation written by that intent has a durable per-key agreement witness at or beyond its accepted revision. Full-item ado_rev is not required: another key may remain divergent. Preserve proof while any written key still needs it or publication failed. Pruning remains out of scope for PR 46 and requires its own crash-boundary tests."
 type: Task
-status: open
+status: closed
 priority: 2
 tags[4]: "gh:unbraind/pm-ado#185",journal,performance,sync
 created_at: "2026-11-01T00:03:04.186Z"
-updated_at: "2026-12-15T08:11:17.034Z"
+updated_at: "2026-12-15T08:48:30.301Z"
+closed_at: "2026-12-15T08:48:30.279Z"
+completed_at: "2026-12-15T08:48:30.279Z"
 author: claude-orchestrator
 acceptance_criteria: Archive or prune only after durable per-key agreement witnesses settle every scalar and relation written by the intent; unrelated divergent keys and global ado_rev do not prevent settlement. Keep all proof still needed by any key. Crash tests at every journal and publication boundary preserve recovery evidence. Recovery cost is bounded by unsettled intents.
+resolution: Implemented and merged in #188 (4750a47).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #188 as 4750a47; checks successful at head 6012fe9: CodeQL, codeql, quick-release-windows, test (22), test (26)."
 comments[28]{created_at,author,text}:
   "2026-11-02T00:27:12.542Z",codex-sol,"PR46 review clarification: updated the active description against pinned SDK 2026.10.27 and current code. Earlier comments/history remain historical evidence and do not describe the current safety policy."
   "2026-12-15T01:28:26.222Z",codex-agent,"Issue #185 points to this existing task. The current planner reads every active journal JSON before filtering; first capture a command-level baseline, then exercise durable per-key settlement, archived exact replay, and crash/peer rows on non-Git trackers."
@@ -79,5 +84,6 @@ tests[4]:
 docs[2]{path,scope}:
   docs/sync-recovery.md,project
   docs/sync.md,project
+close_reason: "Delivered by #188 \"Bound Azure PATCH outbox recovery after settlement\" (merged as 4750a47). Checks successful at the PR head 6012fe9: CodeQL, codeql, quick-release-windows, test (22), test (26)."
 github_url: "https://github.com/unbraind/pm-ado/issues/185"
 body: ""

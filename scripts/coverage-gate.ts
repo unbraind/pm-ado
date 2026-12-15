@@ -112,6 +112,26 @@ interface TsConfig {
   readonly compilerOptions?: { readonly outDir?: string; readonly rootDir?: string };
 }
 
+/** Give quiet callers a diagnostic for every unsuccessful child process. */
+function runnerExitCode(result: ReturnType<typeof spawnSync>, label: string): number {
+  if (result.error) {
+    console.error(`coverage-gate: failed to start the ${label}: ${result.error.message}`);
+    return 1;
+  }
+  if (result.status === 0) return 0;
+  const reason = result.status === null ? `was terminated by ${result.signal}` : `exited with code ${result.status}`;
+  console.error(`coverage-gate: the ${label} ${reason}.`);
+  return result.status ?? 1;
+}
+
+/** Report subprocess failures from generated test workers as well as direct runners. */
+const SHARD_EXIT = `if (result.error) throw result.error;
+if (result.status !== 0) {
+  const reason = result.status === null ? "was terminated by " + result.signal : "exited with code " + result.status;
+  console.error("coverage-gate: the " + label + " " + reason + ".");
+}
+process.exitCode = result.status ?? 1;`;
+
 /** Prepare test files that each run one named stress case in a coverage descendant. */
 function prepareStressShards(rootDir: string, tests: NonNullable<CoverageGateConfig["stressTests"]>): { files: string[]; skips: string[] } {
   const files: string[] = [];
@@ -150,12 +170,12 @@ export default async function* requireTest(events) {
     writeFileSync(join(rootDir, shard), `
 import { spawnSync } from "node:child_process";
 const { NODE_TEST_CONTEXT, NODE_TEST_WORKER_ID, ...env } = process.env;
+const label = ${JSON.stringify(`V8 stress shard for ${name}`)};
 const result = spawnSync(process.execPath, ${JSON.stringify(args)}, {
   env: { ...env, PM_ADO_STRESS_TEST: ${JSON.stringify(name)} },
   stdio: "inherit",
 });
-if (result.error) throw result.error;
-process.exitCode = result.status ?? 1;
+${SHARD_EXIT}
 `);
     files.push(shard);
     skips.push(`--test-skip-pattern=${pattern}`);
@@ -346,11 +366,7 @@ function runStatementCoverage(
     shell: runner.shell ?? false,
     env: { ...env, ...statements.env, NODE_OPTIONS: (env.NODE_OPTIONS ?? "") + statements.preloadOption },
   });
-  if (result.error) {
-    console.error(`coverage-gate: failed to start the statement runner: ${result.error.message}`);
-    return 1;
-  }
-  return result.status ?? 1;
+  return runnerExitCode(result, "statement runner");
 }
 
 /** Schedule a serial Istanbul suite in one slot of the native two-worker queue. */
@@ -362,23 +378,24 @@ function prepareStatementShard(
 ): string {
   const shard = join("coverage", "stress", "stress-statements.test.mjs");
   const args = [...runner.args, "--test", "--test-concurrency=1", ...tests];
-  // Only Istanbul descendants use the preload. NODE_V8_COVERAGE is empty
-  // in that subtree so its transformed sources cannot feed the native report.
+  // Node copies NODE_V8_COVERAGE into spawn environments that omit it.
+  // Remove it in this isolated worker so the Istanbul subtree receives
+  // neither a native destination nor an empty path to use during cleanup.
   writeFileSync(join(rootDir, shard), `
 import { spawnSync } from "node:child_process";
+delete process.env.NODE_V8_COVERAGE;
 const { NODE_TEST_CONTEXT, NODE_TEST_WORKER_ID, ...env } = process.env;
+const label = "Istanbul statement shard";
 const result = spawnSync(${JSON.stringify(runner.executable)}, ${JSON.stringify(args)}, {
   env: {
     ...env,
     ...${JSON.stringify(statements.env)},
-    NODE_V8_COVERAGE: "",
     NODE_OPTIONS: (env.NODE_OPTIONS ?? "") + ${JSON.stringify(statements.preloadOption)},
   },
   shell: ${JSON.stringify(runner.shell)},
   stdio: "inherit",
 });
-if (result.error) throw result.error;
-process.exitCode = result.status ?? 1;
+${SHARD_EXIT}
 `);
   return shard;
 }
@@ -553,6 +570,9 @@ export function runCoverageGate(
   // files, exits 0, and writes no coverage report — so the gate fails with
   // "no coverage report was written" instead of measuring anything.
   const { NODE_TEST_CONTEXT: _dropCtx, NODE_TEST_WORKER_ID: _dropWid, ...cleanEnv } = process.env;
+  // Preserve a real parent destination for native descendants. An empty
+  // destination would make Node attempt mkdir("") before returning its report.
+  if (cleanEnv.NODE_V8_COVERAGE === "") delete cleanEnv.NODE_V8_COVERAGE;
 
   const runner = runtime.runner ?? { executable: process.execPath, args: [] };
   const stress = prepareStressShards(rootDir, config.stressTests ?? []);
@@ -597,19 +617,13 @@ export function runCoverageGate(
     },
   );
 
-  if (result.error) {
-    console.error(`coverage-gate: failed to start the test runner: ${result.error.message}`);
-    return 1;
-  }
-
   // Surface a runner failure before touching the report at all. A failing
   // suite, an unmet threshold, or a test file that will not load can each leave
   // the lcov output absent or incomplete, and every diagnostic below would then
   // describe a coverage-configuration problem the author does not have —
   // burying the test failure they need to act on.
-  if (result.status !== 0) {
-    return result.status ?? 1;
-  }
+  const nativeCode = runnerExitCode(result, "test runner");
+  if (nativeCode !== 0) return nativeCode;
 
   /**
    * Source files the run actually reported on, read back from the lcov output.

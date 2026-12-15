@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Isolate the empty-release changelog fixture from Daily Release re-prepare date pins ([pm-ado-07rz](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-07rz.toon))
+- Run each seeded sync model once in the CI Deep coverage gate so every matrix job finishes inside its limit ([pm-ado-github-5532dc4b9a65-184](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-184.toon))
+
 ## 2026.12.14 - 2026-12-15
 
 ### Fixed

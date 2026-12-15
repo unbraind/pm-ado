@@ -1,13 +1,19 @@
 id: pm-ado-github-5532dc4b9a65-184
-title: "CI Deep never completes: the suite runs twice and two seeded model tests take about 30 minutes per pass"
+title: Run each seeded sync model once in the CI Deep coverage gate so every matrix job finishes inside its limit
 description: "GH issue #184: https://github.com/unbraind/pm-ado/issues/184 · author @unbraind · created 2026-12-14T20:29:34Z · updated 2026-12-14T20:31:56Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#184","github_author:unbraind"
 created_at: "2026-12-14T20:29:34Z"
-updated_at: "2026-12-14T21:58:18.131Z"
+updated_at: "2026-12-15T04:23:23.291Z"
+closed_at: "2026-12-15T01:17:10.675Z"
+completed_at: "2026-12-15T01:17:10.675Z"
 author: pm-github
+repro_steps: "Run CI Deep on GitHub-hosted runners: coverage-gate runs the whole suite twice (V8, then Istanbul), and the two seeded sync models take about 30 minutes per pass, so three of four jobs hit the 120-minute limit."
+resolution: "Merged in #186 (129bbb5): each seeded sync model now runs once in its own V8 worker and Istanbul covers the remaining tests, so the models no longer run twice. Thresholds and sequence counts are unchanged."
+expected_result: "All four CI Deep matrix jobs (Node 22 and 26, npm and Bun) finish inside the 120-minute job limit on GitHub-hosted runners, with coverage thresholds and the 500/512 seeded sequence counts unchanged."
+actual_result: "Before (CI Deep run 49360381299, hosted): Node 26 npm passed in 84 min; Node 22 npm, Node 22 Bun and Node 26 Bun timed out at 120 min. After #186 (CI Deep run 49403325819 at 45ea6a1, hosted): all four passed in 39 min (Node 26 Bun), 44 min (Node 26 npm), 48 min (Node 22 npm) and 67 min (Node 22 Bun). The gate still runs V8 and Istanbul passes; only the two seeded models moved to their own single V8 shards."
 comments[7]{created_at,author,text}:
   "2026-12-14T20:34:14.898Z",codex-agent,"Reproduced at the current main head using hosted run 49360381299: Node 26 npm succeeded in 84m07s; Node 22 npm, Node 22 Bun, and Node 26 Bun timed out after 120m16s, 120m15s, and 120m15s respectively. package.json calls coverage once for either package manager. The script runs the configured suite first for native V8 LCOV, then again with Istanbul AST statement counters. The two seeded tests account for 1,499s + 449s in the first Node 26 npm pass and 1,252s + 368s in the second. Measuring the two tests with node --test and separate setup markers before changing the implementation."
   "2026-12-14T20:44:20.277Z",codex-agent,"The Node 22 npm V8 pass alone took about 104 minutes in hosted run 49360381299. The gate now puts each full seeded case in its own V8 worker at the front of the queue, preserving the existing two-worker limit. The regular V8 and Istanbul workers skip the exact named cases. Both independent reports still require the same source inventory and every 100% threshold. Removing only the configured shard routing made the real fixture fail (1 expected exit 0); removing only package.json stressTests made the four-leg workflow contract fail (missing both entries). Restored implementation passed both selected regressions. The fixture also proves that an unmatched shard fails and V8-only execution cannot cover an otherwise missed statement."
@@ -29,6 +35,7 @@ docs[4]{path,scope}:
   docs/node26-ci-timeout.md,project
   docs/statement-coverage.md,project
   README.md,project
+close_reason: "Delivered by #186 \"Run seeded coverage models once in separate V8 workers\" (merged as 129bbb5). Checks successful at the PR head 45ea6a1: CodeQL, codeql, quick-release-windows, test (22), test (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-14T20:29:34Z"

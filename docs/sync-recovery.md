@@ -114,13 +114,51 @@ Exact replay cannot append the same link/comment twice: either the old revision
 still matches, or the adapter reads the expected resulting revision and proves
 its operation marker. It returns that proven historical snapshot rather than
 adopting a later writer's current document. Historical reads request expanded
-relations. Before three-way planning, recovery reads each pending PATCH's
-proven historical result in revision order. Every proven result is retained, and the latest proof is selected independently
-for each key actually sent. Scalar proof uses its original local projection;
-relation proof requires the journal's relation operations and an unchanged
-accepted local graph. Neither the
-accepted snapshot nor its unimported relations become the common base. This also recovers repeated local conflicts across several PATCHes
-without mistaking the adapter's own earlier effects for competing remote edits. Provider API references: [create](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/create?view=azure-devops-rest-7.1)
+relations. Before three-way planning, recovery reads pending PATCHes' proven historical
+results in revision order and selects the latest evidence independently for each
+key actually sent. Scalar proof uses the original local projection. Relation
+proof also requires journaled relation operations and an unchanged accepted
+local graph. Independent read-back agreement establishes the common base for
+other fields and relations. This also handles repeated local conflicts across
+several PATCHes.
+
+Import, export and sync move a proven PATCH to the private
+`settled-patches/` subdirectory after the durable base has a witness at or
+beyond its accepted revision for **every** scalar it wrote and, for relation
+operations, the complete mapped relation set. Per-key agreement can settle
+the PATCH while disagreement on another key prevents full revision
+acknowledgment. The archive is written atomically under the same intent
+lease before the active name is removed. If interrupted between those steps,
+the next applying command validates the archived copy and completes the removal.
+Exact retries find the original response by its stable key, including after
+restart. Prepared or ambiguous requests without acceptance and partially
+witnessed requests keep their active records.
+
+Each applying command migrates up to 32 eligible legacy PATCH records across
+all selected items within a 750 ms migration allowance. The command checks
+the remaining time before starting each move and lets an in-flight filesystem
+operation finish safely. Optional historical proof reads share a 150 ms deadline
+within that allowance, and legacy migration tries the original intent lease
+without waiting for a peer. Deferred records remain active for the next command.
+An expired proof request leaves its record active. Other proof failures return
+a command error and preserve the intent for retry.
+New PATCHes use their normal settlement path. Planning enumerates the active
+journal as the backlog drains.
+A dry run reads that journal and leaves migration to applying commands.
+Its JSON and TOON receipts use the same planning path. Settlement bounds
+planning work as settled PATCHes accumulate. The archive retains the accepted
+snapshots on disk.
+
+From a repository checkout, build with `npm run build` then run
+`node scripts/benchmark-sync-outbox.ts`. It varies settled and unresolved
+records independently on disposable non-Git trackers and reports the first
+applying sync and medians of five subsequent previews and three applying
+syncs. Pass `--archived` to seed already-migrated PATCHes when measuring
+steady-state commands. Pass `--migration` for first-apply timings at 1,000,
+2,500 and 5,000 settled PATCHes and the active and archived counts after
+one command.
+
+Provider API references: [create](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/create?view=azure-devops-rest-7.1)
 and [revision lookup](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/revisions/get?view=azure-devops-rest-7.1).
 
 ## Total outbox outcome state machine

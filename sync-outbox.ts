@@ -1,8 +1,9 @@
 /** Durable package intents for revision-checked Azure effects and recoverable creation. */
-import { mkdir, readFile, chmod, readdir, lstat } from "node:fs/promises";
+import { mkdir, readFile, chmod, readdir, lstat, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { ItemMetadata, LockLease } from "@unbrained/pm-cli/sdk";
-import type { Values } from "./sync.ts";
+import type { ItemMetadata, LockLease, PmSettings } from "@unbrained/pm-cli/sdk";
+import { ADO_FIELD_MAP, type Values } from "./sync.ts";
+import { baseFields, readBaseRevisions } from "./agreement.ts";
 import { loadResolutionSdk, resolutionDigest } from "./resolution.ts";
 import { AdoClient, AdoHttpError, buildUpdatePatch, CommandError, EXIT_CODE, RevisionConflict, type AdoConfig, type AdoWorkItem, type JsonPatchOperation } from "./index.ts";
 
@@ -68,6 +69,18 @@ interface Intent {
   response?: AdoWorkItem;
 }
 
+/** Active intent and optional historical proof independently read from Azure. */
+interface TrackedPatch {
+  intent: Intent;
+  accepted?: AdoWorkItem;
+  /** Records found during planning share the command's migration allowance. */
+  legacy: boolean;
+}
+
+const MIGRATION_MAX_RECORDS = 32;
+const MIGRATION_BUDGET_MS = 750;
+const MIGRATION_PROOF_BUDGET_MS = 150;
+
 /** Creation ownership and its initial accepted snapshot survive delayed local publication. */
 export interface CreatedRemote {
   /** Current scoped Azure object. */
@@ -93,6 +106,10 @@ export class SyncOutbox {
   private readonly author: string;
   private readonly client: AdoClient;
   private readonly observer: SyncObserver | undefined;
+  private readonly patches = new Map<string, Map<string, TrackedPatch>>();
+  private migrationAttempts = 0;
+  private migrationElapsed = 0;
+  private migrationProofElapsed = 0;
   /** Bind the existing real Azure client and tracker to one attributable caller. */
   constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk: ReturnType<typeof loadResolutionSdk> = loadResolutionSdk()) {
     this.sdk = sdk;
@@ -118,8 +135,8 @@ export class SyncOutbox {
   }
 
   /** Harden the private journal directory before every journal read or write. */
-  private async journalDirectory(create = false): Promise<string> {
-    const directory = join(this.pmRoot, "transactions/pm-ado-sync");
+  private async journalDirectory(create = false, archive = false): Promise<string> {
+    const directory = archive ? join(await this.journalDirectory(), "settled-patches") : join(this.pmRoot, "transactions/pm-ado-sync");
     if (create) await mkdir(directory, { recursive: true, mode: 0o700 });
     const stats = await lstat(directory);
     // A symlinked or special stand-in never receives private intent contents.
@@ -136,6 +153,155 @@ export class SyncOutbox {
     if (!stats.isFile()) throw new CommandError(`Azure sync journal entry must be a regular file: ${basename(path)}`, EXIT_CODE.conflict);
   }
 
+  /** Read an exact journal entry, allowing a missing name after a concurrent archive. */
+  private async readIntent(path: string): Promise<Intent | undefined> {
+    try {
+      await this.certifyJournalFile(path);
+      return JSON.parse(await readFile(path, "utf8")) as Intent;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  }
+
+  /** Read settled evidence by identity without enumerating the archive. */
+  private async archivedIntent(name: string): Promise<Intent | undefined> {
+    try {
+      return await this.readIntent(join(await this.journalDirectory(false, true), `${name}.json`));
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+  }
+
+  /** A listed active intent can only disappear once its replacement has been published. */
+  private async requireMovedPatch(name: string): Promise<Intent> {
+    const archived = await this.archivedIntent(name);
+    if (archived === undefined) throw new CommandError("Azure outbox entry disappeared without an archive; inspect recovery before retrying", EXIT_CODE.conflict);
+    return archived;
+  }
+
+  /** An archived name can only replay the proven accepted response for that exact original request. */
+  private validateArchivedPatch(name: string, intent: Intent): void {
+    this.validate(intent, intent.item, "patch");
+    if (name !== this.patchName(intent) || intent.state !== "observed" || !this.acceptedPatch(intent, intent.response)) {
+      throw new CommandError("Azure archived PATCH is invalid; preserve it and inspect recovery", EXIT_CODE.conflict);
+    }
+  }
+
+  /** Derive the active and archived name of the same original conditional PATCH. */
+  private patchName(intent: Intent): string { return resolutionDigest([intent.scope, intent.item, "patch", intent.key]); }
+
+  /** Serialize active and archived names with the same lease used by dispatch. */
+  private async intentLease(name: string, settings: PmSettings, legacy = false): Promise<LockLease> {
+    return this.sdk.acquireLockLease(this.pmRoot, `ado-outbox-${name}`, settings.locks.ttl_seconds,
+      this.author, false, settings.governance.force_required_for_stale_lock, legacy ? 0 : settings.locks.wait_ms,
+      legacy ? { maxWaitMs: 0 } : undefined);
+  }
+
+  /** Keep selected PATCH records available for settlement after durable base publication. */
+  private trackPatch(name: string, intent: Intent, legacy: boolean) {
+    const byName = this.patches.get(intent.item) ?? new Map<string, TrackedPatch>();
+    const tracked: TrackedPatch = { intent, legacy };
+    byName.set(name, tracked);
+    this.patches.set(intent.item, byName);
+    return tracked;
+  }
+
+  /** Prove that a snapshot belongs to this exact revision-conditional request. */
+  private acceptedPatch(intent: Intent, response: AdoWorkItem | undefined): response is AdoWorkItem {
+    return response?.id === intent.remote && response.rev === intent.revision + 1 &&
+      response.fields?.["System.History"] === `pm-ado operation ${intent.key}`;
+  }
+
+  /** Read the revision which can contain this request, including the accepted graph. */
+  private async patchRevision(intent: Intent, signal?: AbortSignal): Promise<AdoWorkItem> {
+    return await this.client.request("GET", `/_apis/wit/workitems/${intent.remote}/revisions/${intent.revision + 1}?api-version=7.1&$expand=relations`,
+      undefined, undefined, signal) as AdoWorkItem;
+  }
+
+  /** Keep optional historical probes from exhausting the local archive allowance. */
+  private async settlementProof({ intent, accepted, legacy }: TrackedPatch): Promise<AdoWorkItem | undefined> {
+    if (accepted !== undefined) return accepted;
+    if (this.acceptedPatch(intent, intent.response)) return intent.response;
+    if (!legacy) return this.patchRevision(intent);
+    const remaining = Math.min(MIGRATION_PROOF_BUDGET_MS - this.migrationProofElapsed, MIGRATION_BUDGET_MS - this.migrationElapsed);
+    if (remaining <= 0) return undefined;
+    const started = performance.now();
+    const signal = AbortSignal.timeout(Math.ceil(remaining));
+    try { return await this.patchRevision(intent, signal); }
+    catch (error) {
+      // The deadline can expire while a boundary observer fails independently.
+      if (!signal.aborted || error !== signal.reason) throw error;
+    } finally { this.migrationProofElapsed += performance.now() - started; }
+    return undefined;
+  }
+
+  /** Archive only when every requested scalar and the complete patched relation set have durable witnesses. */
+  async settlePatches(item: string, remote: number, base: Values | undefined, includeLegacy = true): Promise<void> {
+    const patches = this.patches.get(item);
+    if (!patches?.size) return;
+    const revisions = readBaseRevisions(base);
+    const fields = baseFields(base);
+    const byReference = new Map(Object.entries(ADO_FIELD_MAP).map(([field, reference]) => [reference, field]));
+    let settings: PmSettings | undefined;
+    for (const [name, tracked] of patches) {
+      const { intent, legacy } = tracked;
+      if (legacy && (!includeLegacy || this.migrationAttempts >= MIGRATION_MAX_RECORDS || this.migrationElapsed >= MIGRATION_BUDGET_MS)) continue;
+      const started = performance.now();
+      try {
+        if (intent.remote !== remote || intent.state !== "observed" && intent.state !== "dispatched") continue;
+        const keys = Object.keys(intent.fields).map((reference) => byReference.get(reference));
+        if (intent.relations.length) keys.push("relations");
+        if (!keys.length || keys.some((key) => key === undefined || !fields.includes(key) || (revisions[key] ?? 0) <= intent.revision)) continue;
+        this.validate(intent, item, "patch");
+        if (name !== this.patchName(intent)) {
+          throw new CommandError("Azure outbox PATCH has an invalid filename; preserve it and inspect recovery", EXIT_CODE.conflict);
+        }
+        const response = await this.settlementProof(tracked);
+        if (!this.acceptedPatch(intent, response)) continue;
+        settings ??= await this.sdk.readSettings(this.pmRoot);
+        if (legacy) {
+          if (this.migrationElapsed + performance.now() - started >= MIGRATION_BUDGET_MS) continue;
+          this.migrationAttempts++;
+        }
+        await this.archivePatch(name, intent, response, settings, legacy);
+        patches.delete(name);
+      } catch (error) {
+        if (!(legacy && error instanceof this.sdk.PmCliError && error.code === "lock_conflict")) throw error;
+      } finally {
+        if (legacy) this.migrationElapsed += performance.now() - started;
+      }
+    }
+  }
+
+  /** Publish the exact accepted snapshot before removing its active name; a retry can finish either step. */
+  private async archivePatch(name: string, intent: Intent, response: AdoWorkItem, settings: PmSettings, legacy: boolean): Promise<void> {
+    const { item } = intent;
+    const lease = await this.intentLease(name, settings, legacy);
+    try {
+      const active = join(await this.journalDirectory(), `${name}.json`);
+      const current = await this.readIntent(active);
+      if (current === undefined) {
+        this.validateArchivedPatch(name, await this.requireMovedPatch(name));
+        return; // A peer already moved this exact name.
+      }
+      this.validate(current, item, "patch");
+      if (current.key !== intent.key) throw new CommandError("Azure outbox PATCH changed before archival", EXIT_CODE.conflict);
+      const destination = join(await this.journalDirectory(true, true), `${name}.json`);
+      const archived = await this.readIntent(destination);
+      if (archived === undefined) {
+        await this.observer?.({ boundary: "intent", phase: "before", operation: "archive-patch", item });
+        await lease.fence(async () => {
+          await this.journalDirectory(false, true);
+          await this.certifyJournalFile(destination);
+          await this.sdk.writeFileAtomic(destination, JSON.stringify({ ...intent, state: "observed", response }), { mode: 0o600 });
+        });
+        await this.observer?.({ boundary: "intent", phase: "after", operation: "archive-patch", item });
+      } else this.validateArchivedPatch(name, archived);
+      await this.observer?.({ boundary: "intent", phase: "before", operation: "remove-patch", item });
+      await lease.fence(async () => unlink(active));
+      await this.observer?.({ boundary: "intent", phase: "after", operation: "remove-patch", item });
+    } finally { await lease.release(); }
+  }
+
   /** Keep the first create plan stable across local edits, under a fenced SDK lease. */
   private async withIntent<T>(initial: Omit<Intent, "schema" | "scope" | "key" | "state">,
     run: (intent: Intent, persist: () => Promise<void>, replan: () => Promise<void>, changed: boolean) => Promise<T>): Promise<T> {
@@ -144,22 +310,28 @@ export class SyncOutbox {
     const directory = await this.journalDirectory(true);
     const path = join(directory, `${name}.json`);
     const settings = await this.sdk.readSettings(this.pmRoot);
-    const lease = await this.sdk.acquireLockLease(this.pmRoot, `ado-outbox-${name}`, settings.locks.ttl_seconds,
-      this.author, false, settings.governance.force_required_for_stale_lock, settings.locks.wait_ms);
+    const lease = await this.intentLease(name, settings);
     try {
-      let intent: Intent;
-      const persist = () => this.save(path, intent, lease);
-      try { await this.certifyJournalFile(path); intent = JSON.parse(await readFile(path, "utf8")) as Intent; }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      let intent = await this.readIntent(path);
+      if (initial.operation === "patch" && intent?.response === undefined) {
+        const archived = await this.archivedIntent(name);
+        if (archived !== undefined) {
+          this.validateArchivedPatch(name, archived);
+          intent = archived;
+        }
+      }
+      if (intent === undefined) {
         intent = { ...initial, schema: "pm-ado/outbox/1", scope: this.scope, key, state: "prepared" };
-        await persist();
+        await this.save(path, intent, lease);
       }
       this.validate(intent, initial.item, initial.operation);
+      if (intent.operation === "patch") this.trackPatch(name, intent, false);
+      const active = intent;
+      const persist = () => this.save(path, active, lease);
       /** Only an undispatched or durably rejected plan may be replaced by corrected input. */
       const replan = async () => {
-        Object.assign(intent, initial, { key, state: OUTBOX_TRANSITIONS[intent.state].retry });
-        delete intent.response;
+        Object.assign(active, initial, { key, state: OUTBOX_TRANSITIONS[active.state].retry });
+        delete active.response;
         await persist();
       };
       return await run(intent, persist, replan, intent.key !== key);
@@ -240,23 +412,30 @@ export class SyncOutbox {
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return recovered; throw error; }
     const localById = new Map(locals.map((item) => [item.id, item]));
     const remoteById = new Map(remotes.map((item) => [item.id, item]));
-    const records: Intent[] = [];
+    const records: { name: string; intent: Intent }[] = [];
     for (const name of names.filter((entry) => entry.endsWith(".json"))) {
-      const path = join(directory, name);
-      await this.certifyJournalFile(path);
-      const intent = JSON.parse(await readFile(path, "utf8")) as Intent;
-      if (intent.operation === "patch" && intent.scope === this.scope) records.push(intent);
+      const identity = name.slice(0, -5);
+      const active = await this.readIntent(join(directory, name));
+      const intent = active ?? await this.requireMovedPatch(identity);
+      if (intent.operation !== "patch" || intent.scope !== this.scope) continue;
+      if (active === undefined) this.validateArchivedPatch(identity, intent);
+      records.push({ name: identity, intent });
     }
     // Retain every proven request; the planner selects the latest evidence separately for each key.
-    for (const intent of records.sort((left, right) => left.revision - right.revision)) {
+    for (const { name, intent } of records.sort((left, right) => left.intent.revision - right.intent.revision)) {
       const local = localById.get(intent.item);
       const current = remoteById.get(intent.remote);
-      if (local === undefined || current === undefined || local.ado_id !== intent.remote || local.ado_rev !== undefined && (!Number.isSafeInteger(local.ado_rev) || Number(local.ado_rev) > intent.revision) ||
-          intent.base === null || intent.state === "prepared" || intent.state === "rejected" || current.rev <= intent.revision) continue;
+      if (local === undefined || current === undefined || local.ado_id !== intent.remote || current.rev <= intent.revision) continue;
+      const tracked = this.trackPatch(name, intent, true);
+      if (local.ado_rev !== undefined && (!Number.isSafeInteger(local.ado_rev) || Number(local.ado_rev) > intent.revision) ||
+          intent.base === null || intent.state === "prepared" || intent.state === "rejected") continue;
       this.validate(intent, local.id, "patch");
-      const accepted = await this.client.request("GET", `/_apis/wit/workitems/${intent.remote}/revisions/${intent.revision + 1}?api-version=7.1&$expand=relations`) as AdoWorkItem;
-      if (accepted.fields["System.History"] !== `pm-ado operation ${intent.key}`) continue;
-      recovered.set(local.id, [...(recovered.get(local.id) ?? []), { original: intent.base, accepted, fields: intent.fields, relations: intent.relations, revision: intent.revision }]);
+      const accepted = await this.patchRevision(intent);
+      if (!this.acceptedPatch(intent, accepted)) continue;
+      tracked.accepted = accepted;
+      const effects = recovered.get(local.id) ?? [];
+      effects.push({ original: intent.base, accepted, fields: intent.fields, relations: intent.relations, revision: intent.revision });
+      recovered.set(local.id, effects);
     }
     return recovered;
   }
@@ -321,8 +500,8 @@ export class SyncOutbox {
           throw new CommandError(`Azure work item ${intent.remote} is no longer readable (deleted, or its permissions changed); the dispatched PATCH stays journaled. Restore access or resolve the remote item, then retry.`, EXIT_CODE.conflict);
         }
         if (current.rev > intent.revision) {
-          const historical = await this.client.request("GET", `/_apis/wit/workitems/${intent.remote}/revisions/${intent.revision + 1}?api-version=7.1&$expand=relations`) as AdoWorkItem;
-          if (historical.fields["System.History"] !== marker) {
+          const historical = await this.patchRevision(intent);
+          if (!this.acceptedPatch(intent, historical)) {
             intent.state = OUTBOX_TRANSITIONS[intent.state].rejection;
             await persist();
             throw new RevisionConflict(intent.remote, intent.revision, current);

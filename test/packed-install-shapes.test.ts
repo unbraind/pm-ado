@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import test from "node:test";
 import type { AdoWorkItem, ResolutionPlan } from "../index.ts";
 import { NativeWriteFence } from "../history-fence.ts";
-import { loadResolutionSdk } from "../resolution.ts";
+import { loadResolutionSdk, resolutionDigest } from "../resolution.ts";
 
 const execute = promisify(execFile);
 const repo = resolve(import.meta.dirname, "..");
@@ -72,7 +72,7 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
   const preload = join(root, "fixture-preload.cjs"), preloadReceipts = join(root, "preload-receipts.jsonl");
   writeFileSync(preloadReceipts, "");
   writeFileSync(preload, `require("node:fs").appendFileSync(${JSON.stringify(preloadReceipts)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv }) + "\\n");`);
-  const env: NodeJS.ProcessEnv = { ...process.env, NODE_OPTIONS: withFixturePreload(process.env.NODE_OPTIONS ?? "", repo, preload), HOME: home, XDG_CONFIG_HOME: join(home, ".config"),
+  const env: NodeJS.ProcessEnv = { ...process.env, PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1", NODE_OPTIONS: withFixturePreload(process.env.NODE_OPTIONS ?? "", repo, preload), HOME: home, XDG_CONFIG_HOME: join(home, ".config"),
     npm_config_cache: join(root, "npm-cache"), npm_config_prefix: join(root, "npm-prefix"), npm_config_ignore_scripts: "true", npm_config_update_notifier: "false", npm_config_audit: "false", npm_config_fund: "false",
     npm_config_userconfig: "/dev/null", NPM_CONFIG_USERCONFIG: "/dev/null",
     BUN_INSTALL: bunHome, BUN_INSTALL_GLOBAL_DIR: bunGlobal, BUN_INSTALL_BIN: bunBin, BUN_INSTALL_CACHE_DIR: join(root, "bun-cache"), PM_AUTHOR: "fixture-agent", PM_NO_UPDATE_CHECK: "1",
@@ -269,6 +269,28 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
       }
       const rows = JSON.parse(await pm(["list", "--all", "--full"])) as { items: { id: string; status: string; ado_rev: number }[] };
       assert.equal(rows.items.length, 1); assert.equal(rows.items[0]!.status, shape.name === "copied-tracker-extension" ? "open" : "closed"); assert.equal(rows.items[0]!.ado_rev, shape.name === "copied-tracker-extension" ? 1 : 2);
+      if (shape.name === "npm-global-symlink" || shape.name === "bun-global") {
+        const pmRoot = join(tracker, ".agents/pm");
+        const journal = join(pmRoot, "transactions/pm-ado-sync");
+        mkdirSync(journal, { recursive: true, mode: 0o700 });
+        const scope = resolutionDigest([org, "Example"]);
+        const plan = { item: created.id, operation: "patch", type: "", fields: { "System.Title": "Packed remote" },
+          base: null, relations: [], remote: 1, revision: 1 };
+        const key = `${created.id}:patch:${resolutionDigest([scope, plan])}`;
+        const name = `${resolutionDigest([scope, created.id, "patch", key])}.json`;
+        const response = { ...remote, fields: { ...remote.fields, "System.History": `pm-ado operation ${key}` } };
+        writeFileSync(join(journal, name), JSON.stringify({ ...plan, schema: "pm-ado/outbox/1", scope, key, state: "observed", response }), { mode: 0o600 });
+        const preview = await trackedCommand(shape.binary, shape.prefix, ["--pm-path", pmRoot, "ado", "sync", "--dry-run",
+          "--output-format", "toon"], tracker, runtime);
+        assert.match(preview, /ok: true/u);
+        assert.match(preview, /dry_run: true/u);
+        assert.ok(existsSync(join(journal, name)), "TOON preview leaves the legacy intent in place");
+        const migrated = JSON.parse(await pm(["ado", "export"])) as { ok: boolean; plans: { action: string }[] };
+        assert.equal(migrated.ok, true);
+        assert.equal(migrated.plans[0]!.action, "none");
+        assert.ok(!existsSync(join(journal, name)));
+        assert.deepEqual(JSON.parse(readFileSync(join(journal, "settled-patches", name), "utf8")).response, response);
+      }
       await pm(["update", created.id, "--field", "ado_rev=2", "--field", 'ado_sync_base={"ado_base_partial":1,"relations":[]}']);
       const presence = JSON.parse(await pm(["ado", "refresh-plan", "--fields", "title,relations"])) as { hydrate: unknown[]; accounting: { cached: number; read: number }[] };
       assert.equal(presence.hydrate.length, 1); assert.ok(presence.accounting.every((row) => row.cached === 0 && row.read === 1));

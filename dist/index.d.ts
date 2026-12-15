@@ -297,9 +297,10 @@ export interface AdoTransport {
      * @param url - The absolute request URL.
      * @param body - The request body, already serialised, or `undefined`.
      * @param headers - Request headers, including the authorization credential.
+     * @param signal - Optional deadline for a read with a shorter work budget.
      * @returns The response status and decoded body.
      */
-    (method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>): Promise<{
+    (method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<{
         status: number;
         body: string;
     }>;
@@ -372,11 +373,12 @@ export declare class AdoClient {
      * @param body - The value to send as JSON, or `undefined`.
      * @param contentType - The body media type; Azure DevOps requires
      *   `application/json-patch+json` for work item updates.
+     * @param signal - Optional request deadline.
      * @returns The decoded response body.
      * @throws {CommandError} When the service reports a failure, or a revision
      *   assertion was rejected, or the body is not decodable JSON.
      */
-    request(method: string, path: string, body?: unknown, contentType?: string): Promise<unknown>;
+    request(method: string, path: string, body?: unknown, contentType?: string, signal?: AbortSignal): Promise<unknown>;
     /**
      * Fetch work items through the batch endpoint.
      *

@@ -120,6 +120,8 @@ interface Entry {
   remote?: AdoWorkItem;
   /** Validated remote precondition shared by preview and dispatch, including recovery. */
   revision?: number;
+  /** Durable per-key agreement inspected before planning. */
+  base?: Values;
   /** Desired agreed canonical values. */
   values: Values;
   /** Recognized remote links to import after field operations. */
@@ -406,8 +408,9 @@ function revisionConflict(entry: Entry, error: RevisionConflict, config: AdoConf
 }
 
 /** Execute the real REST transport; failures are converted to stable command receipts. */
-export async function transport(method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>) {
-  const response = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(30_000) });
+export async function transport(method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>,
+  signal = AbortSignal.timeout(30_000)) {
+  const response = await fetch(url, { method, headers, body, signal });
   return { status: response.status, body: await response.text() };
 }
 
@@ -437,12 +440,12 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
     if (mode === "export" && ["wiql", "area-path", "iteration-path"].some((name) => option(ctx.options, name) !== undefined)) {
       throw new CommandError("WIQL, area and iteration filters apply to import/sync only");
     }
-    const client = new AdoClient(config, async (method, url, body, headers) => {
+    const client = new AdoClient(config, async (method, url, body, headers, signal) => {
       const operation = `${method} ${new URL(url).pathname}`;
       // Create dispatch has its own observer, after the intent is durable.
       const create = method === "POST" && url.includes("/workitems/$");
       if (!create) await observer?.({ boundary: "remote", phase: "before", operation });
-      try { return await transport(method, url, body, headers); }
+      try { return await transport(method, url, body, headers, signal); }
       finally { if (!create) await observer?.({ boundary: "remote", phase: "after", operation }); }
     });
     const queryProject = mode === "export" || option(ctx.options, "wiql") !== undefined
@@ -665,6 +668,7 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
       const minimum = Math.max(0, ...Object.values(readBaseRevisions(storedBase)), observed.get(local.id) ?? 0);
       if (remote.rev < minimum) throw new CommandError("Azure returned an older revision than durable local recovery; re-read both trackers", EXIT_CODE.conflict);
       const base = storedBase;
+      entry.base = base;
       const effect = effects.get(local.id);
       const relationEffect = fieldEffect("relations", readBaseRevisions(base), effect ?? []);
       // A proven PATCH authorizes only the graph it actually accepted, never a later local edit.
@@ -842,10 +846,16 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
             if (field.length || unset !== undefined) await persist(local!.id, { field, unset, message: "Azure read-back agreement" }, "agreement");
             if (revision !== undefined) localPlans.delete(local!.id);
           } });
+        entry.base = agreement.base;
+        await outbox.settlePatches(local!.id, remote!.id, agreement.base, false);
         if (agreement.differences.length) conflicts.push({ pm_id: local!.id, ado_id: remote!.id,
           stored_rev: local!.ado_rev, remote_rev: agreement.remote.revision,
           fields: Object.fromEntries(agreement.differences.map((key) => [key, { base: agreement.base[key], local: agreement.local.values[key], remote: agreement.remote.values[key] }])) });
       }
+    }
+    // Legacy maintenance follows all planned item writes and their durable agreement.
+    if (!dryRun) for (const { local, remote, base } of entries) {
+      if (local !== undefined && remote !== undefined) await outbox.settlePatches(local.id, remote.id, base);
     }
     if (conflicts.length) return conflictResult();
     return { ok: true, dry_run: dryRun, plans, conflicts, diagnostics };

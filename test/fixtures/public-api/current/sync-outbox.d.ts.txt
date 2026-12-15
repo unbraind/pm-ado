@@ -1,5 +1,5 @@
 import type { ItemMetadata } from "@unbrained/pm-cli/sdk";
-import type { Values } from "./sync.ts";
+import { type Values } from "./sync.ts";
 import { loadResolutionSdk } from "./resolution.ts";
 import { AdoClient, type AdoConfig, type AdoWorkItem, type JsonPatchOperation } from "./index.ts";
 /** Observable SDK/REST boundaries; observers never provide or replace storage or transport. */
@@ -44,6 +44,10 @@ export declare class SyncOutbox {
     private readonly author;
     private readonly client;
     private readonly observer;
+    private readonly patches;
+    private migrationAttempts;
+    private migrationElapsed;
+    private migrationProofElapsed;
     /** Bind the existing real Azure client and tracker to one attributable caller. */
     constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk?: ReturnType<typeof loadResolutionSdk>);
     private readonly project;
@@ -55,6 +59,30 @@ export declare class SyncOutbox {
     private journalDirectory;
     /** Reject non-regular journal paths so a symlink cannot redirect private intent contents. */
     private certifyJournalFile;
+    /** Read an exact journal entry, allowing a missing name after a concurrent archive. */
+    private readIntent;
+    /** Read settled evidence by identity without enumerating the archive. */
+    private archivedIntent;
+    /** A listed active intent can only disappear once its replacement has been published. */
+    private requireMovedPatch;
+    /** An archived name can only replay the proven accepted response for that exact original request. */
+    private validateArchivedPatch;
+    /** Derive the active and archived name of the same original conditional PATCH. */
+    private patchName;
+    /** Serialize active and archived names with the same lease used by dispatch. */
+    private intentLease;
+    /** Keep selected PATCH records available for settlement after durable base publication. */
+    private trackPatch;
+    /** Prove that a snapshot belongs to this exact revision-conditional request. */
+    private acceptedPatch;
+    /** Read the revision which can contain this request, including the accepted graph. */
+    private patchRevision;
+    /** Keep optional historical probes from exhausting the local archive allowance. */
+    private settlementProof;
+    /** Archive only when every requested scalar and the complete patched relation set have durable witnesses. */
+    settlePatches(item: string, remote: number, base: Values | undefined, includeLegacy?: boolean): Promise<void>;
+    /** Publish the exact accepted snapshot before removing its active name; a retry can finish either step. */
+    private archivePatch;
     /** Keep the first create plan stable across local edits, under a fenced SDK lease. */
     private withIntent;
     /** Refuse altered scope, ownership or plan bytes before consulting remote identities. */

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "gh:unbraind/pm-ado#185",journal,performance,sync
 created_at: "2026-11-01T00:03:04.186Z"
-updated_at: "2026-12-15T20:22:19.666Z"
+updated_at: "2026-12-16T12:29:23.482Z"
 closed_at: "2026-12-15T08:47:12Z"
 completed_at: "2026-12-15T08:48:30.279Z"
 author: claude-orchestrator
@@ -90,7 +90,7 @@ github_closed_at: "2026-12-15T08:47:12Z"
 github_created_at: "2026-12-14T20:44:25Z"
 github_link_only: false
 github_number: 185
-github_release: ""
+github_release: v2026.12.16
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-15T08:47:12Z"

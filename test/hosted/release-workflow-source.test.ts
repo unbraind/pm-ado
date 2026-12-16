@@ -244,8 +244,11 @@ test("no registry credential is configured, under any name or mechanism", async 
   assert.doesNotMatch(source, /npm\s+login|always-auth/iu);
   assert.doesNotMatch(source, new RegExp(":" + credential + "\\s+\\S", "iu"));
   assert.doesNotMatch(source, new RegExp("npm\\s+(?:config\\s+)?set\\s+(?:--\\S+\\s+)*[\"']?(?:\\/\\/\\S*?[:/])?(?:" + credential + "|email)\\b", "iu"));
+  // Only non-credential npm settings may appear: the user config path and, from pm-ops v2026.12.11, the npm script
+  // shell (set from the reusable workflow's npm-script-shell input).
+  const allowedNpmConfig = new Set(["NPM_CONFIG_USERCONFIG", "NPM_CONFIG_SCRIPT_SHELL"]);
   for (const match of source.matchAll(/\bnpm_config_[a-z0-9_]+\b/giu)) {
-    assert.equal(match[0].toUpperCase(), "NPM_CONFIG_USERCONFIG");
+    assert.ok(allowedNpmConfig.has(match[0].toUpperCase()), match[0]);
   }
   const publish = releaseStep(jobs.release, "Publish npm package");
   assert.doesNotMatch(JSON.stringify([publish.env, executable(publish.run)]), /secrets\s*(?:\.|\[)/u);

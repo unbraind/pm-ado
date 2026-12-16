@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Restore published release dates from their original tags ([pm-ado-vv26](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/chores/pm-ado-vv26.toon))
+
 ## 2026.12.16 - 2026-12-16
 
 ### Fixed

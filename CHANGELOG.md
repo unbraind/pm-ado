@@ -1,13 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2026.12.16 - 2026-12-16
 
 ### Fixed
 
 - Follow-ups from \#188: witnessed-PATCH history reads, stable replay snapshot, recovery doc wording, test watchdog ([pm-ado-github-5532dc4b9a65-193](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-193.toon))
-- Run the long model matrices only in CI Deep so quick CI test jobs finish in about 6 of their 30 minutes ([pm-ado-github-5532dc4b9a65-192](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-192.toon))
+- Quick CI test job takes up to 28 of its 30 minutes and timed out on release PR \#191 ([pm-ado-github-5532dc4b9a65-192](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-192.toon))
 - Isolate the empty-release changelog fixture from Daily Release re-prepare date pins ([pm-ado-07rz](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-07rz.toon))
-- Run each seeded sync model once in the CI Deep coverage gate so every matrix job finishes inside its limit ([pm-ado-github-5532dc4b9a65-184](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-184.toon))
 
 ### Other
 
@@ -15,6 +14,8 @@
 
 ### Dependencies
 
+- Bump the pm-toolchain group across 1 directory with 2 updates ([#196](https://github.com/unbraind/pm-ado/pull/196))
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml from 2026.12.06 to 2026.12.11 ([#204](https://github.com/unbraind/pm-ado/pull/204))
 - Bump the dependencies group with 2 updates ([#197](https://github.com/unbraind/pm-ado/pull/197))
 
 ## 2026.12.14 - 2026-12-15

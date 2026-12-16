@@ -68,7 +68,7 @@
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-instrument": "6.0.3",
     "jscpd": "5.4.3",
-    "pm-changelog": "2026.12.11",
+    "pm-changelog": "2026.12.15",
     "pm-ops": "2026.12.11",
     "typescript": "7.0.2",
     "yaml": "2.9.1"
@@ -169,5 +169,13 @@
   "publishConfig": {
     "access": "public",
     "provenance": true
+  },
+  "pmChangelog": {
+    "publishedSectionOverrides": {
+      "2026.11.29": {
+        "tag": "v2026.11.29",
+        "relocateDisplacedEntries": {}
+      }
+    }
   }
 }

@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#193","github_author:unbraind"
 created_at: "2026-12-15T08:46:02Z"
-updated_at: "2026-12-15T20:22:19.989Z"
+updated_at: "2026-12-16T12:29:23.710Z"
 closed_at: "2026-12-15T14:20:46Z"
 completed_at: "2026-12-15T14:20:46Z"
 author: pm-github
+release: v2026.12.16
 resolution: Implemented and merged in #199 (1d8c502).
 expected_result: The change described by this item is on main.
 actual_result: "Merged in #199 as 1d8c502; checks successful at head bfd9e6f: CodeQL, codeql, quick-release-windows, test (22), test (26)."
@@ -42,7 +43,7 @@ github_closed_at: "2026-12-15T14:20:46Z"
 github_created_at: "2026-12-15T08:46:02Z"
 github_link_only: false
 github_number: 193
-github_release: ""
+github_release: v2026.12.16
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-15T14:20:46Z"

@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2026.12.17 - 2026-12-17
 
 ### Other
 
 - Restore published release dates from their original tags ([pm-ado-vv26](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/chores/pm-ado-vv26.toon))
+
+### Dependencies
+
+- Bump the pm-github-workflows group with 2 updates ([#209](https://github.com/unbraind/pm-ado/pull/209))
+- Bump the codeql-action group with 2 updates ([#207](https://github.com/unbraind/pm-ado/pull/207))
+- Bump pm-ops ([#208](https://github.com/unbraind/pm-ado/pull/208))
 
 ## 2026.12.16 - 2026-12-16
 

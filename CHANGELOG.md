@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.19 - 2026-12-19
+
+### Fixed
+
+- CI Deep never completes: the suite runs twice and two seeded model tests take about 30 minutes per pass ([pm-ado-github-5532dc4b9a65-184](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-184.toon))
+
 ## 2026.12.18 - 2026-12-18
 
 No changes.

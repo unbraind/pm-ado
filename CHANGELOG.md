@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.22 - 2026-12-22
+
+### Dependencies
+
+- Bump pm-ops ([#221](https://github.com/unbraind/pm-ado/pull/221))
+
 ## 2026.12.19 - 2026-12-19
 
 ### Fixed

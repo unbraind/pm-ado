@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Other
+
+- Test the release caller contract, not the pm-ops workflow internals ([pm-ado-release-caller-contract](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/tasks/pm-ado-release-caller-contract.toon))
+
 ### Dependencies
 
 - Bump pm-ops ([#221](https://github.com/unbraind/pm-ado/pull/221))

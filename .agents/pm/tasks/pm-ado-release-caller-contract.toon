@@ -2,11 +2,13 @@ id: pm-ado-release-caller-contract
 title: "Test the release caller contract, not the pm-ops workflow internals"
 description: "test/hosted/release-workflow-source.test.ts pins exact shell lines and job conditions of the pinned pm-ops daily-release workflow, so Dependabot bumps of the reusable workflow pin (PR 210 and later) fail on unrelated internal refactors. Keep only checks of this package's own caller (pin, permissions, inputs, package scripts) plus protections pm-ops does not test itself; remove assertions that pm-ops already tests, each mapped to the covering pm-ops test."
 type: Task
-status: open
+status: closed
 priority: 1
 tags[3]: pm-ops,release,tech-debt
 created_at: "2026-12-22T11:34:12.327Z"
-updated_at: "2026-12-22T11:39:20.163Z"
+updated_at: "2026-12-22T11:48:16.390Z"
+closed_at: "2026-12-22T11:48:16.328Z"
+completed_at: "2026-12-22T11:48:16.328Z"
 author: pi-glm
 comments[2]{created_at,author,text}:
   "2026-12-22T11:34:19.769Z",pi-glm,"Plan: bump the release.yml pin to pm-ops v2026.12.22 (76ca641441131f37604518c7081f4f2c64775942). pm-ops changelog 2026.12.11..2026.12.22 asks callers for no new inputs or permissions; the only caller-visible change is that the changelog-check hook now receives --check-pending, which pm-ado's pm-changelog pin 2026.12.18 supports. With the new pin, two tests fail: 'the release workflow generates the changelog only through the package scripts' (exact shell lines; the check hook now runs with -- --check-pending) and 'the canonical preparation and publication jobs bind the release gates' (npm run VERIFY_SCRIPT replaced by the verifyReleaseScripts launcher). All other pm-ops-internal assertions still pass but pin the same internals."
@@ -17,4 +19,5 @@ files[2]{path,scope}:
 tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=1 test/hosted/release-workflow-source.test.ts,project,pi-glm,"2026-12-22T11:37:36.067Z",local_mutation,fix/release-caller-contract
   npm run typecheck && npm run lint && npm run duplication && npm run docstring,project,pi-glm,"2026-12-22T11:37:37.884Z",local_mutation,fix/release-caller-contract
+close_reason: "Release workflow tests check this package's caller; 8 of 8 hosted tests, typecheck and changelog check pass; each removed assertion is covered by a named pm-ops test at the pinned commit 76ca6414."
 body: ""

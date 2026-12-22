@@ -1,10 +1,12 @@
 # Changelog
 
-## 2026.12.22 - 2026-12-22
+## Unreleased
 
 ### Other
 
 - Test the release caller contract, not the pm-ops workflow internals ([pm-ado-release-caller-contract](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/tasks/pm-ado-release-caller-contract.toon))
+
+## 2026.12.22 - 2026-12-22
 
 ### Dependencies
 

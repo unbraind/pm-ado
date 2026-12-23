@@ -25,6 +25,15 @@ function commands(name: string, ancestors: readonly string[] = [], scripts = man
   });
 }
 
+test("CI authenticates every step that resolves the release caller", () => {
+  for (const [file, expected] of [["ci.yml", 2], ["ci-deep.yml", 2]] as const) {
+    const workflow = parse(readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8")) as { jobs: Record<string, { steps: { run?: string; env?: Record<string, string> }[] }> };
+    const lookups = Object.values(workflow.jobs).flatMap((job) => job.steps).filter((step) => /\b(?:npm|bun) run (?:test:ci|ci:quick|release:check)\b/.test(step.run ?? ""));
+    assert.equal(lookups.length, expected, file);
+    for (const step of lookups) assert.equal(step.env?.GH_TOKEN, "${{ github.token }}", step.run);
+  }
+});
+
 test("hosted Node 26 runs the package test suite once without either coverage pass", () => {
   const quick = commands("ci:quick");
   assert.deepEqual(quick.filter((command) => command.includes("node --test")), [

@@ -123,6 +123,8 @@ jobs:
 
       - name: Engines floor tests
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 22
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           npm run test:ci
           npm run verify:release-publish-attestation
@@ -131,6 +133,8 @@ jobs:
       # coverage reports. This hosted step runs the quick suite without coverage.
       - name: Quick npm validation
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run ci:quick
 
       # Packed-install tests already exercise Bun global and bunx launch paths.

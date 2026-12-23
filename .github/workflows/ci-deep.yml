@@ -56,8 +56,12 @@ jobs:
           echo "Committed dist/ matches a fresh build."
       - name: Full npm release gate
         if: matrix.package-manager == 'npm'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
       - name: Full Bun release gate
         if: matrix.package-manager == 'bun'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bun run release:check
       - run: bun install --no-save

@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { PmClient } from "@unbrained/pm-cli/sdk";
 import { pathToFileURL } from "node:url";
-import * as ts from "typescript/unstable/ast";
-import { API } from "typescript/unstable/sync";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 import { fixtureDirectory, packageRoot } from "./helpers/package-runtime.ts";
 import { assertTargetPreloaded, relocateNodePreloads, runCommand, withFixturePreload } from "./helpers/process-fixture.ts";
 
@@ -167,7 +167,7 @@ test("every selected-test process keeps the consumer budget plus startup allowan
   const api = new API({ cwd: packageRoot });
   t.after(() => api.close());
   const config = join(packageRoot, "tsconfig.test.json");
-  const project = api.updateSnapshot({ openProjects: [config] }).getProject(config);
+  const project = api.createSnapshot({ openProjects: [config] }).getConfiguredProject(config);
   assert.ok(project);
   const program = project.program;
   /** Read test configuration as syntax, without executing the acceptance suites. */

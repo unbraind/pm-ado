@@ -39,6 +39,133 @@ function allWrittenKeysWitnessed(intent, witnesses) {
 export function isProtocolTag(tag) {
     return /^pm-ado-idempotency-[a-f0-9]{64}$/u.test(tag.trim().toLowerCase());
 }
+/** Resolve the private active journal, excluding settled archives. */
+function journalPath(pmRoot) { return join(pmRoot, "transactions/pm-ado-sync"); }
+/** A symlinked or special stand-in cannot provide private intent evidence. */
+async function certifyJournalDirectory(directory) {
+    if (!(await lstat(directory)).isDirectory())
+        throw new CommandError("Azure sync journal directory must be a real private directory; inspect transactions/pm-ado-sync before retrying", EXIT_CODE.conflict);
+}
+/** Reject non-regular journal paths so a symlink cannot redirect private intent contents. */
+async function certifyJournalFile(path) {
+    let stats;
+    try {
+        stats = await lstat(path);
+    }
+    catch (error) {
+        if (error.code === "ENOENT")
+            return;
+        throw error;
+    }
+    if (!stats.isFile())
+        throw new CommandError(`Azure sync journal entry must be a regular file: ${basename(path)}`, EXIT_CODE.conflict);
+}
+/** Read an exact journal entry, allowing a missing name after a concurrent archive. */
+async function readIntent(path) {
+    try {
+        await certifyJournalFile(path);
+        return JSON.parse(await readFile(path, "utf8"));
+    }
+    catch (error) {
+        if (error.code === "ENOENT")
+            return undefined;
+        throw error;
+    }
+}
+/** Refuse altered scope, ownership or plan bytes before consulting remote identities. */
+function validateIntent(intent, item, operation, expectedScope) {
+    const { schema, scope, key, state, response: _response, proof: _proof, ...plan } = intent;
+    if (schema !== "pm-ado/outbox/1" || scope !== expectedScope || plan.item !== item || plan.operation !== operation ||
+        key !== `${plan.item}:${plan.operation}:${resolutionDigest([scope, plan])}` ||
+        !["prepared", "dispatched", "observed", "rejected"].includes(state)) {
+        throw new CommandError("Azure outbox intent is invalid; preserve it and inspect recovery before retrying", EXIT_CODE.conflict);
+    }
+}
+/** Local creation publication determines whether sync checks the recorded owner. */
+function needsCreationRecovery(item) {
+    return item.ado_id === undefined || item.ado_sync_base === undefined || item.ado_rev === undefined;
+}
+/** Recovery tracks PATCHes at the same linked identity after Azure advances. */
+function matchesAdvancedPatch(intent, local, current) {
+    return current !== undefined && local.ado_id === intent.remote && !(current.rev <= intent.revision);
+}
+/** Both recovery and settlement require a potentially accepted dispatch. */
+function hasPatchOutcome(intent) {
+    return intent.state === "observed" || intent.state === "dispatched";
+}
+/** Identify PATCHes to validate and consider for historical proof. */
+function canRecoverPatch(intent, local) {
+    const fenced = local.ado_rev !== undefined && (!Number.isSafeInteger(local.ado_rev) || Number(local.ado_rev) > intent.revision);
+    return !fenced && intent.base !== null && intent.state !== "prepared" && intent.state !== "rejected";
+}
+/** Preserve the writer's witness checks when inspecting a legacy active record. */
+function readPatchWitnesses(item) {
+    return patchWitnesses(readBase(item, { ...localValues(item, false), relations: [] }, false));
+}
+/** Settlement considers only recoverable states whose effects have durable field witnesses. */
+function canSettlePatch(intent, remote, witnesses) {
+    return intent.remote === remote && hasPatchOutcome(intent) && allWrittenKeysWitnessed(intent, witnesses);
+}
+/** Unreadable field evidence cannot rule a recorded PATCH out, and must not fail the report for other items. */
+function maySettlePatch(intent, item) {
+    let witnesses;
+    try {
+        witnesses = readPatchWitnesses(item);
+    }
+    catch {
+        return true;
+    }
+    return canSettlePatch(intent, intent.remote, witnesses);
+}
+/**
+ * Inspect scoped active intents without leases, chmod, remote proof reads or settlement.
+ * `strays` holds recorded Azure IDs created for a pm item that now links elsewhere, while no pm item in `linked` owns them.
+ * The caller checks that they still exist.
+ */
+export async function inspectSyncOutbox(pmRoot, config, items, remotes, linked) {
+    const directory = journalPath(pmRoot);
+    const scope = resolutionDigest([config.orgUrl, config.project]);
+    const pending = new Map();
+    const strays = new Map();
+    try {
+        await certifyJournalDirectory(directory);
+    }
+    catch (error) {
+        if (error.code === "ENOENT")
+            return { pending, strays };
+        throw error;
+    }
+    const names = await readdir(directory);
+    const byId = new Map(items.map((item) => [item.id, item]));
+    for (const name of names.filter((entry) => entry.endsWith(".json")).sort()) {
+        const intent = await readIntent(join(directory, name));
+        if (!intent || typeof intent.scope !== "string" || !/^[a-f0-9]{64}$/u.test(intent.scope)) {
+            throw new CommandError("Azure outbox changed or has unverified scope; reread recovery evidence", EXIT_CODE.conflict);
+        }
+        if (intent.scope !== scope)
+            continue;
+        validateIntent(intent, intent.item, intent.operation, scope);
+        const item = byId.get(intent.item);
+        if (item === undefined)
+            continue;
+        if (intent.operation === "create") {
+            if (!needsCreationRecovery(item)) {
+                if (intent.response === undefined || linked.has(intent.response.id))
+                    continue;
+                strays.set(item.id, intent.response.id);
+                continue;
+            }
+        }
+        else {
+            if (!matchesAdvancedPatch(intent, item, remotes.get(intent.remote)) || !hasPatchOutcome(intent))
+                continue;
+            if (!canRecoverPatch(intent, item) && !maySettlePatch(intent, item))
+                continue;
+        }
+        pending.set(item.id, [...(pending.get(item.id) ?? []), resolutionDigest(intent)]);
+    }
+    return { pending, strays };
+}
 /** Serialize shared-tracker effects with SDK leases and atomically persisted private intents. */
 export class SyncOutbox {
     sdk;
@@ -47,12 +174,13 @@ export class SyncOutbox {
     author;
     client;
     observer;
+    dryRun;
     patches = new Map();
     migrationAttempts = 0;
     migrationElapsed = 0;
     migrationProofElapsed = 0;
     /** Bind the existing real Azure client and tracker to one attributable caller. */
-    constructor(pmRoot, author, config, client, observer, sdk = loadResolutionSdk()) {
+    constructor(pmRoot, author, config, client, observer, sdk = loadResolutionSdk(), dryRun = false) {
         this.sdk = sdk;
         this.pmRoot = pmRoot;
         this.author = author;
@@ -60,6 +188,7 @@ export class SyncOutbox {
         this.observer = observer;
         this.scope = resolutionDigest([config.orgUrl, config.project]);
         this.project = config.project;
+        this.dryRun = dryRun;
     }
     project;
     /** Derive the stable creation marker without exposing local identity in Azure tags. */
@@ -69,54 +198,26 @@ export class SyncOutbox {
         await this.observer?.({ boundary: "intent", phase: "before", operation: intent.state, item: intent.item });
         await lease.fence(async () => {
             await this.journalDirectory();
-            await this.certifyJournalFile(path);
+            await certifyJournalFile(path);
             await this.sdk.writeFileAtomic(path, JSON.stringify(intent));
             await chmod(path, 0o600);
         });
         await this.observer?.({ boundary: "intent", phase: "after", operation: intent.state, item: intent.item });
     }
-    /** Harden the private journal directory before every journal read or write. */
+    /** Certify the private journal directory and harden permissions only during applying commands. */
     async journalDirectory(create = false, archive = false) {
-        const directory = archive ? join(await this.journalDirectory(), "settled-patches") : join(this.pmRoot, "transactions/pm-ado-sync");
+        const directory = archive ? join(await this.journalDirectory(), "settled-patches") : journalPath(this.pmRoot);
         if (create)
             await mkdir(directory, { recursive: true, mode: 0o700 });
-        const stats = await lstat(directory);
-        // A symlinked or special stand-in never receives private intent contents.
-        if (!stats.isDirectory())
-            throw new CommandError("Azure sync journal directory must be a real private directory; inspect transactions/pm-ado-sync before retrying", EXIT_CODE.conflict);
-        await chmod(directory, 0o700);
+        await certifyJournalDirectory(directory);
+        if (!this.dryRun)
+            await chmod(directory, 0o700);
         return directory;
-    }
-    /** Reject non-regular journal paths so a symlink cannot redirect private intent contents. */
-    async certifyJournalFile(path) {
-        let stats;
-        try {
-            stats = await lstat(path);
-        }
-        catch (error) {
-            if (error.code === "ENOENT")
-                return;
-            throw error;
-        }
-        if (!stats.isFile())
-            throw new CommandError(`Azure sync journal entry must be a regular file: ${basename(path)}`, EXIT_CODE.conflict);
-    }
-    /** Read an exact journal entry, allowing a missing name after a concurrent archive. */
-    async readIntent(path) {
-        try {
-            await this.certifyJournalFile(path);
-            return JSON.parse(await readFile(path, "utf8"));
-        }
-        catch (error) {
-            if (error.code === "ENOENT")
-                return undefined;
-            throw error;
-        }
     }
     /** Read settled evidence by identity without enumerating the archive. */
     async archivedIntent(name) {
         try {
-            return await this.readIntent(join(await this.journalDirectory(false, true), `${name}.json`));
+            return await readIntent(join(await this.journalDirectory(false, true), `${name}.json`));
         }
         catch (error) {
             if (error.code === "ENOENT")
@@ -133,7 +234,7 @@ export class SyncOutbox {
     }
     /** An archived name can only replay the proven accepted response for that exact original request. */
     validateArchivedPatch(name, intent) {
-        this.validate(intent, intent.item, "patch");
+        validateIntent(intent, intent.item, "patch", this.scope);
         if (name !== this.patchName(intent) || intent.state !== "observed" || intent.response === undefined ||
             !this.acceptedPatch(intent, intent.proof ?? intent.response)) {
             throw new CommandError("Azure archived PATCH is invalid; preserve it and inspect recovery", EXIT_CODE.conflict);
@@ -202,11 +303,9 @@ export class SyncOutbox {
                 continue;
             const started = performance.now();
             try {
-                if (intent.remote !== remote || intent.state !== "observed" && intent.state !== "dispatched")
+                if (!canSettlePatch(intent, remote, witnesses))
                     continue;
-                if (!allWrittenKeysWitnessed(intent, witnesses))
-                    continue;
-                this.validate(intent, item, "patch");
+                validateIntent(intent, item, "patch", this.scope);
                 if (name !== this.patchName(intent)) {
                     throw new CommandError("Azure outbox PATCH has an invalid filename; preserve it and inspect recovery", EXIT_CODE.conflict);
                 }
@@ -238,16 +337,16 @@ export class SyncOutbox {
         const lease = await this.intentLease(name, settings, legacy);
         try {
             const active = join(await this.journalDirectory(), `${name}.json`);
-            const current = await this.readIntent(active);
+            const current = await readIntent(active);
             if (current === undefined) {
                 this.validateArchivedPatch(name, await this.requireMovedPatch(name));
                 return; // A peer already moved this exact name.
             }
-            this.validate(current, item, "patch");
+            validateIntent(current, item, "patch", this.scope);
             if (current.key !== intent.key)
                 throw new CommandError("Azure outbox PATCH changed before archival", EXIT_CODE.conflict);
             const destination = join(await this.journalDirectory(true, true), `${name}.json`);
-            const archived = await this.readIntent(destination);
+            const archived = await readIntent(destination);
             if (archived !== undefined)
                 this.validateArchivedPatch(name, archived);
             // Older versions could publish a different replay snapshot while the active copy still held the response.
@@ -257,7 +356,7 @@ export class SyncOutbox {
                 await this.observer?.({ boundary: "intent", phase: "before", operation: "archive-patch", item });
                 await lease.fence(async () => {
                     await this.journalDirectory(false, true);
-                    await this.certifyJournalFile(destination);
+                    await certifyJournalFile(destination);
                     await this.sdk.writeFileAtomic(destination, JSON.stringify({ ...current, state: "observed", response, proof }), { mode: 0o600 });
                 });
                 await this.observer?.({ boundary: "intent", phase: "after", operation: "archive-patch", item });
@@ -279,7 +378,7 @@ export class SyncOutbox {
         const settings = await this.sdk.readSettings(this.pmRoot);
         const lease = await this.intentLease(name, settings);
         try {
-            let intent = await this.readIntent(path);
+            let intent = await readIntent(path);
             if (initial.operation === "patch" && intent?.response === undefined) {
                 const archived = await this.archivedIntent(name);
                 if (archived !== undefined) {
@@ -291,7 +390,7 @@ export class SyncOutbox {
                 intent = { ...initial, schema: "pm-ado/outbox/1", scope: this.scope, key, state: "prepared" };
                 await this.save(path, intent, lease);
             }
-            this.validate(intent, initial.item, initial.operation);
+            validateIntent(intent, initial.item, initial.operation, this.scope);
             if (intent.operation === "patch")
                 this.trackPatch(name, intent, false);
             const active = intent;
@@ -306,15 +405,6 @@ export class SyncOutbox {
         }
         finally {
             await lease.release();
-        }
-    }
-    /** Refuse altered scope, ownership or plan bytes before consulting remote identities. */
-    validate(intent, item, operation) {
-        const { schema, scope, key, state, response: _response, proof: _proof, ...plan } = intent;
-        if (schema !== "pm-ado/outbox/1" || scope !== this.scope || plan.item !== item || plan.operation !== operation ||
-            key !== `${plan.item}:${plan.operation}:${resolutionDigest([scope, plan])}` ||
-            !["prepared", "dispatched", "observed", "rejected"].includes(state)) {
-            throw new CommandError("Azure outbox intent is invalid; preserve it and inspect recovery before retrying", EXIT_CODE.conflict);
         }
     }
     /** Record successful effect proof, including a response recovered by marker lookup. */
@@ -342,12 +432,12 @@ export class SyncOutbox {
     /** Recover pending export owners before import/sync can allocate another local identity. */
     async owners(remotes, locals) {
         const owners = new Map();
-        for (const local of locals.filter((item) => item.ado_id === undefined || item.ado_sync_base === undefined || item.ado_rev === undefined)) {
+        for (const local of locals.filter(needsCreationRecovery)) {
             const name = resolutionDigest([this.scope, local.id, "create", ""]);
             let intent;
             try {
                 const path = join(await this.journalDirectory(), `${name}.json`);
-                await this.certifyJournalFile(path);
+                await certifyJournalFile(path);
                 intent = JSON.parse(await readFile(path, "utf8"));
             }
             catch (error) {
@@ -355,7 +445,7 @@ export class SyncOutbox {
                     continue;
                 throw error;
             }
-            this.validate(intent, local.id, "create");
+            validateIntent(intent, local.id, "create", this.scope);
             const matches = remotes.filter((remote) => remote.id === intent.response?.id ||
                 String(remote.fields["System.Tags"] ?? "").split(";").some((tag) => tag.trim() === this.marker(intent)));
             if (matches.length > 1 || matches.length === 1 && owners.has(matches[0].id)) {
@@ -395,7 +485,7 @@ export class SyncOutbox {
         const records = [];
         for (const name of names.filter((entry) => entry.endsWith(".json"))) {
             const identity = name.slice(0, -5);
-            const active = await this.readIntent(join(directory, name));
+            const active = await readIntent(join(directory, name));
             const intent = active ?? await this.requireMovedPatch(identity);
             if (intent.operation !== "patch" || intent.scope !== this.scope)
                 continue;
@@ -407,16 +497,15 @@ export class SyncOutbox {
         for (const { name, intent } of records.sort((left, right) => left.intent.revision - right.intent.revision)) {
             const local = localById.get(intent.item);
             const current = remoteById.get(intent.remote);
-            if (local === undefined || current === undefined || local.ado_id !== intent.remote || current.rev <= intent.revision)
+            if (local === undefined || !matchesAdvancedPatch(intent, local, current))
                 continue;
             const tracked = this.trackPatch(name, intent, true);
-            if (local.ado_rev !== undefined && (!Number.isSafeInteger(local.ado_rev) || Number(local.ado_rev) > intent.revision) ||
-                intent.base === null || intent.state === "prepared" || intent.state === "rejected")
+            if (!canRecoverPatch(intent, local))
                 continue;
-            this.validate(intent, local.id, "patch");
+            validateIntent(intent, local.id, "patch", this.scope);
             let witnesses = witnessesByItem.get(local.id);
             if (witnesses === undefined) {
-                witnesses = patchWitnesses(readBase(local, { ...localValues(local, false), relations: [] }, false));
+                witnesses = readPatchWitnesses(local);
                 witnessesByItem.set(local.id, witnesses);
             }
             if (allWrittenKeysWitnessed(intent, witnesses))

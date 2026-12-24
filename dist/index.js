@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { normalizeScopeValue } from "./normalization.js";
 import { runSyncCommand, SYNC_FLAGS } from "./sync.js";
+import { runTriageCommand, TRIAGE_FLAGS } from "./triage.js";
+export { observeTriage, TriageRefusal } from "./triage.js";
 import { runRefreshCommand } from "./refresh.js";
 import { runArtifactCommand } from "./artifacts.js";
 export { ARTIFACT_LIMITS, ArtifactRefusal, observeArtifactPlan } from "./artifacts.js";
@@ -972,6 +974,13 @@ export default defineExtension({
                 { long: "--items", value_type: "string", value_name: "ids", description: "Comma-separated exact linked pm IDs (1..20)" },
             ],
             run: runArtifactCommand,
+        });
+        api.registerCommand({
+            name: "ado triage",
+            description: "Summarize linked Azure work-item drift, evidence and next actions without writes",
+            examples: ["pm ado triage --items example-a,example-b --json"],
+            flags: TRIAGE_FLAGS,
+            run: runTriageCommand,
         });
         api.registerCommand({
             name: "ado refresh-plan",

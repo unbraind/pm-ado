@@ -262,6 +262,145 @@ export function mergeSyncValues(local, remote, base, effect, normalization) {
                         !equal(remote[key], base?.[key]) ? "remote" : "local"];
     }));
 }
+/** Read native sync witnesses without capturing a write fence or taking a lease. */
+export async function inspectSyncHistory(sdk, pmRoot, item, normalization) {
+    const history = (await sdk.readHistorySnapshot(sdk.getHistoryPath(pmRoot, item.id), item.id)).entries;
+    let observed = 0;
+    const latest = new Map(), agreed = new Map();
+    // Explicit import may adopt untouched birth fields or unchanged native agreements, never a later edit or ABA.
+    const initial = new Set(), current = localValues(item, normalization);
+    // Whole-/metadata entries compare the documents at index - 1 and index, and consecutive entries overlap, so
+    // each replayed target is computed once per item. The documents are only read here.
+    const replayed = new Map();
+    const replayedAt = (target) => {
+        let document = replayed.get(target);
+        if (document === undefined) {
+            document = sdk.replayToItemDocument(sdk.replayHistoryToTarget(history, target));
+            replayed.set(target, document);
+        }
+        return document;
+    };
+    if (history[0]?.op === "create") {
+        const birth = replayedAt(0).metadata;
+        const born = localValues(birth, normalization);
+        for (const key of Object.keys(ADO_FIELD_MAP))
+            if (equal(born[key], current[key]))
+                initial.add(key);
+        if (sdk.stableValueEquals(birth.parent, item.parent) && sdk.stableValueEquals(birth.dependencies, item.dependencies))
+            initial.add("relations");
+    }
+    for (const [index, entry] of history.entries()) {
+        const own = entry.message?.startsWith("bulk-item-transaction ado-sync-") === true || entry.message?.startsWith("bulk-item-transaction ado-local-") === true ||
+            entry.op === "create" && entry.message?.startsWith("Azure DevOps revision ") === true;
+        if (own && entry.op === "create")
+            for (const key of [...Object.keys(ADO_FIELD_MAP), "relations"])
+                latest.set(key, false);
+        const revision = own ? entry.message?.match(/(?:^|; )Azure DevOps revision (\d+)$/u) : undefined;
+        if (revision !== undefined && revision !== null && Number.isSafeInteger(Number(revision[1])))
+            observed = Math.max(observed, Number(revision[1]));
+        const patches = sdk.normalizeReplayPatchOps(entry.patch);
+        if (patches.some((patch) => patch.path === "/metadata")) {
+            const before = index === 0 ? sdk.emptyImportedDocument() : replayedAt(index - 1);
+            const after = replayedAt(index);
+            for (const key of [...Object.keys(ADO_FIELD_MAP), "parent", "dependencies", "ado_sync_base", "ado_sync_intent"]) {
+                if (!sdk.stableValueEquals(before.metadata[key], after.metadata[key]))
+                    patches.push(after.metadata[key] === undefined
+                        ? { op: "remove", path: `/metadata/${key}` } : { op: "add", path: `/metadata/${key}`, value: after.metadata[key] });
+            }
+        }
+        for (const patch of patches) {
+            if (own && patch.path === "/metadata/ado_sync_intent" && "value" in patch) {
+                try {
+                    const checkpoint = JSON.parse(String(patch.value));
+                    if (Number.isSafeInteger(checkpoint.remote?.id) && checkpoint.remote?.id === Number(item.ado_id) && Number.isSafeInteger(checkpoint.remote?.revision)) {
+                        observed = Math.max(observed, checkpoint.remote.revision);
+                    }
+                }
+                catch { /* Mutable/corrupt old intents never become a refusal; only native own observations count. */ }
+            }
+            if (patch.path === "/metadata/ado_sync_base" && "value" in patch) {
+                try {
+                    const base = knownBase(JSON.parse(String(patch.value))), revisions = readBaseRevisions(base);
+                    const canonical = normalizeFieldValues(base, normalization);
+                    for (const key of baseFields(base)) {
+                        initial.delete(key);
+                        // The mutable cache can be narrowed later; native scalar agreement remains a witness until the next field edit.
+                        if (own && Object.hasOwn(ADO_FIELD_MAP, key) && equal(canonical[key], current[key]))
+                            initial.add(key);
+                        const coordinate = JSON.stringify([base[key], revisions[key]]);
+                        if (agreed.get(key) !== coordinate) {
+                            latest.delete(key);
+                            agreed.set(key, coordinate);
+                        }
+                    }
+                }
+                catch { /* Old malformed base metadata cannot authorize a write or prevent replanning. */ }
+            }
+            const field = patch.path.split("/")[2], key = ["parent", "dependencies"].includes(field) ? "relations" : field;
+            if (entry !== history[0])
+                initial.delete(key);
+            if ((Object.hasOwn(ADO_FIELD_MAP, key) || key === "relations") && (own || latest.has(key)))
+                latest.set(key, !own);
+        }
+    }
+    const last = history.at(-1);
+    return { foreign: new Set([...latest].filter(([, foreign]) => foreign).map(([key]) => key)),
+        owned: new Set([...latest].filter(([, foreign]) => !foreign).map(([key]) => key)),
+        initial, observed, last };
+}
+/** Index the entire tracker; previews may retain per-item problems while sync refuses the first. */
+export function indexSyncIdentities(items, config, onInvalid) {
+    const identities = new Map();
+    const invalid = new Map();
+    const foreignIds = new Set();
+    for (const item of items) {
+        if (item.ado_id === undefined)
+            continue;
+        const id = Number(item.ado_id);
+        const previous = identities.get(id);
+        const reason = !sameScope(item, config, "match") ? "foreign_scope"
+            : !Number.isSafeInteger(id) || id < 1 ? "invalid_id"
+                : previous !== undefined ? "duplicate_id" : undefined;
+        if (reason === undefined) {
+            identities.set(id, item.id);
+            continue;
+        }
+        onInvalid?.(item, reason);
+        invalid.set(item.id, reason);
+        if (reason === "duplicate_id")
+            invalid.set(previous, reason);
+        if (reason === "foreign_scope")
+            foreignIds.add(id);
+    }
+    for (const [id, pmId] of identities)
+        if (invalid.has(pmId))
+            identities.delete(id);
+    return { identities, invalid, foreignIds };
+}
+/** Build the same canonical linked snapshots and export diagnostics for sync and triage. */
+export async function linkedSyncValues(remote, localFields, remoteFields, config, identities, pm, onPlan) {
+    const relationPlan = await exportRelations(remote, config.orgUrl, identities, pm);
+    onPlan?.(relationPlan);
+    const empty = { ...remote, relations: [] };
+    const localGraph = await exportRelations(empty, config.orgUrl, identities, pm);
+    const l = { ...localFields, relations: relationValues(applyRelations(empty, localGraph.operations), config, identities) };
+    const r = { ...remoteFields, relations: relationValues(remote.relations, config, identities) };
+    return { l, r, relationPlan };
+}
+/** Select the sync direction after native-history ownership is applied. */
+export function syncDirection(key, local, remote, decision, foreign, owned) {
+    if (!equal(local[key], remote[key])) {
+        if (foreign?.has(key))
+            return "conflict";
+        if (owned?.has(key))
+            return "remote";
+    }
+    return decision;
+}
+/** Additive import cannot enact a remote deletion of recognized local edges. */
+export function removesLocalRelations(local, remote) {
+    return local.relations.some((value) => !remote.relations.includes(value));
+}
 /** Describe a refused revision using the client's single diagnostic snapshot. */
 function revisionConflict(entry, error, config, identities, states, normalization) {
     const current = error.current;
@@ -339,7 +478,7 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
         exportStates = stateMap(process.env.ADO_EXPORT_STATE_MAP, STATE_MAP, normalization);
         const states = Object.fromEntries(Object.entries(requestedStates).map(([remote, status]) => [remote, normalizeStatusValue(status, normalization)]));
         const author = sdk.selectImportAuthor(ctx.global.author, settings.author_default);
-        const outbox = new SyncOutbox(ctx.pm_root, author, config, client, observer, sdk);
+        const outbox = new SyncOutbox(ctx.pm_root, author, config, client, observer, sdk, dryRun);
         const initialSnapshot = await pm.listAllComplete();
         const writes = new NativeWriteFence(sdk, ctx.pm_root, author);
         nativeWrites = writes;
@@ -360,101 +499,18 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
             ? [[item.id, { id: Number(item.ado_id), revision: Number(item.ado_rev) }]] : []));
         const scope = resolutionDigest([config.orgUrl, config.project]);
         const observed = new Map();
-        // Remember peer edits after unacknowledged integration effects even when obsolete intents are discarded.
         for (const item of items) {
-            const history = (await sdk.readHistorySnapshot(sdk.getHistoryPath(ctx.pm_root, item.id), item.id)).entries;
-            const latest = new Map(), agreed = new Map();
-            // Explicit import may adopt untouched birth fields or unchanged native agreements, never a later edit or ABA.
-            const initial = new Set(), current = localValues(item, normalization);
-            // Whole-/metadata entries compare the documents at index - 1 and index, and consecutive entries overlap, so
-            // each replayed target is computed once per item. The documents are only read here.
-            const replayed = new Map();
-            const replayedAt = (target) => {
-                let document = replayed.get(target);
-                if (document === undefined) {
-                    document = sdk.replayToItemDocument(sdk.replayHistoryToTarget(history, target));
-                    replayed.set(target, document);
-                }
-                return document;
-            };
-            if (history[0]?.op === "create") {
-                const birth = replayedAt(0).metadata;
-                const born = localValues(birth, normalization);
-                for (const key of Object.keys(ADO_FIELD_MAP))
-                    if (equal(born[key], current[key]))
-                        initial.add(key);
-                if (sdk.stableValueEquals(birth.parent, item.parent) && sdk.stableValueEquals(birth.dependencies, item.dependencies))
-                    initial.add("relations");
-            }
-            for (const [index, entry] of history.entries()) {
-                const own = entry.message?.startsWith("bulk-item-transaction ado-sync-") === true || entry.message?.startsWith("bulk-item-transaction ado-local-") === true ||
-                    entry.op === "create" && entry.message?.startsWith("Azure DevOps revision ") === true;
-                if (own && entry.op === "create")
-                    for (const key of [...Object.keys(ADO_FIELD_MAP), "relations"])
-                        latest.set(key, false);
-                const revision = own ? entry.message?.match(/(?:^|; )Azure DevOps revision (\d+)$/u) : undefined;
-                if (revision !== undefined && revision !== null && Number.isSafeInteger(Number(revision[1])))
-                    observed.set(item.id, Math.max(observed.get(item.id) ?? 0, Number(revision[1])));
-                const patches = sdk.normalizeReplayPatchOps(entry.patch);
-                if (patches.some((patch) => patch.path === "/metadata")) {
-                    const before = index === 0 ? sdk.emptyImportedDocument() : replayedAt(index - 1);
-                    const after = replayedAt(index);
-                    for (const key of [...Object.keys(ADO_FIELD_MAP), "parent", "dependencies", "ado_sync_base", "ado_sync_intent"]) {
-                        if (!sdk.stableValueEquals(before.metadata[key], after.metadata[key]))
-                            patches.push(after.metadata[key] === undefined
-                                ? { op: "remove", path: `/metadata/${key}` } : { op: "add", path: `/metadata/${key}`, value: after.metadata[key] });
-                    }
-                }
-                for (const patch of patches) {
-                    if (own && patch.path === "/metadata/ado_sync_intent" && "value" in patch) {
-                        try {
-                            const checkpoint = JSON.parse(String(patch.value));
-                            if (Number.isSafeInteger(checkpoint.remote?.id) && checkpoint.remote?.id === Number(item.ado_id) && Number.isSafeInteger(checkpoint.remote?.revision)) {
-                                observed.set(item.id, Math.max(observed.get(item.id) ?? 0, checkpoint.remote.revision));
-                            }
-                        }
-                        catch { /* Mutable/corrupt old intents never become a refusal; only native own observations count. */ }
-                    }
-                    if (patch.path === "/metadata/ado_sync_base" && "value" in patch) {
-                        try {
-                            const base = knownBase(JSON.parse(String(patch.value))), revisions = readBaseRevisions(base);
-                            const canonical = normalizeFieldValues(base, normalization);
-                            for (const key of baseFields(base)) {
-                                initial.delete(key);
-                                // The mutable cache can be narrowed later; native scalar agreement remains a witness until the next field edit.
-                                if (own && Object.hasOwn(ADO_FIELD_MAP, key) && equal(canonical[key], current[key]))
-                                    initial.add(key);
-                                const coordinate = JSON.stringify([base[key], revisions[key]]);
-                                if (agreed.get(key) !== coordinate) {
-                                    latest.delete(key);
-                                    agreed.set(key, coordinate);
-                                }
-                            }
-                        }
-                        catch { /* Old malformed base metadata cannot authorize a write or prevent replanning. */ }
-                    }
-                    const field = patch.path.split("/")[2], key = ["parent", "dependencies"].includes(field) ? "relations" : field;
-                    if (entry !== history[0])
-                        initial.delete(key);
-                    if ((Object.hasOwn(ADO_FIELD_MAP, key) || key === "relations") && (own || latest.has(key)))
-                        latest.set(key, !own);
-                }
-            }
-            foreignKeys.set(item.id, new Set([...latest].filter(([, foreign]) => foreign).map(([key]) => key)));
-            ownedKeys.set(item.id, new Set([...latest].filter(([, foreign]) => !foreign).map(([key]) => key)));
-            initialKeys.set(item.id, initial);
+            const history = await inspectSyncHistory(sdk, ctx.pm_root, item, normalization);
+            foreignKeys.set(item.id, history.foreign);
+            ownedKeys.set(item.id, history.owned);
+            initialKeys.set(item.id, history.initial);
+            observed.set(item.id, history.observed);
         }
-        const identities = new Map();
-        for (const item of items) {
-            if (item.ado_id === undefined)
-                continue;
-            if (!sameScope(item, config, "match"))
+        const identities = indexSyncIdentities(items, config, (item, reason) => {
+            if (reason === "foreign_scope")
                 throw new CommandError(`Azure scope mismatch for ${item.id}`);
-            const id = Number(item.ado_id);
-            if (!Number.isSafeInteger(id) || id < 1 || identities.has(id))
-                throw new CommandError("ado_id must be unique positive safe integers");
-            identities.set(id, item.id);
-        }
+            throw new CommandError("ado_id must be unique positive safe integers");
+        }).identities;
         /** Write one SDK mutation, carrying only this command's immutable history revision. */
         const commitLocal = async (id, options, operation, transactionId) => {
             activeItem = id;
@@ -585,12 +641,7 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
                 entry.pullRelations = true;
                 continue;
             }
-            const relationPlan = await exportRelations(remote, config.orgUrl, identities, snapshotReader);
-            diagnostics.push(...relationPlan.unmapped, ...relationPlan.unmappedLocal);
-            const r = { ...remoteFields, relations: relationValues(remote.relations, config, identities) };
-            const empty = { ...remote, relations: [] };
-            const localGraph = await exportRelations(empty, config.orgUrl, identities, snapshotReader);
-            const l = { ...localFields, relations: relationValues(applyRelations(empty, localGraph.operations), config, identities) };
+            const { l, r, relationPlan } = await linkedSyncValues(remote, localFields, remoteFields, config, identities, snapshotReader, (plan) => diagnostics.push(...plan.unmapped, ...plan.unmappedLocal));
             const storedBase = readBase(local, r, normalization);
             const minimum = Math.max(0, ...Object.values(readBaseRevisions(storedBase)), observed.get(local.id) ?? 0);
             if (remote.rev < minimum)
@@ -633,26 +684,21 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
                             plan.export_fields.push(key);
                     }
                 }
-                else if (!equal(l[key], r[key]) && foreignKeys.get(local.id)?.has(key))
-                    differing[key] = { base: base?.[key], local: l[key], remote: r[key] };
-                else if (!equal(l[key], r[key]) && ownedKeys.get(local.id)?.has(key)) {
-                    pull(key);
-                }
-                else if (decisions[key] === "equal")
-                    values[key] = r[key];
-                else if (decisions[key] === "conflict")
-                    differing[key] = { base: base?.[key], local: l[key], remote: r[key] };
-                else if (decisions[key] === "remote")
-                    pull(key);
                 else {
-                    values[key] = l[key];
-                    plan.export_fields.push(key);
+                    const direction = syncDirection(key, l, r, decisions[key], foreignKeys.get(local.id), ownedKeys.get(local.id));
+                    if (direction === "equal")
+                        values[key] = r[key];
+                    else if (direction === "conflict")
+                        differing[key] = { base: base?.[key], local: l[key], remote: r[key] };
+                    else if (direction === "remote")
+                        pull(key);
+                    else {
+                        values[key] = l[key];
+                        plan.export_fields.push(key);
+                    }
                 }
             }
-            // The additive import adapter cannot safely erase local graph structure.
-            // Refuse remote removals instead of silently resurrecting deleted links.
-            if (mode === "sync" && plan.import_fields.includes("relations") &&
-                l.relations.some((value) => !r.relations.includes(value))) {
+            if (mode === "sync" && plan.import_fields.includes("relations") && removesLocalRelations(l, r)) {
                 differing.relations = { base: base?.relations, local: l.relations, remote: r.relations };
             }
             if (Object.keys(differing).length)

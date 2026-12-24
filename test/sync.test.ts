@@ -1,8 +1,9 @@
+import { authoritativeDigest } from "./helpers/authoritative-digest.ts";
 import { testDepth } from "./support/depth.ts";
-import { relocateNodePreloads } from "./helpers/process-fixture.ts";
+import { fixtureTestTimeoutMs, relocateNodePreloads } from "./helpers/process-fixture.ts";
 import { applyFixtureRelation } from "./helpers/relation-fixture.ts";
 import { listenOnLoopback, closeServer, readRequestBody } from "./helpers/http-fixture.ts";
-import { isolatedPackage } from "./helpers/package-runtime.ts";
+import { fixtureNodeOnlyBin, isolatedPackage } from "./helpers/package-runtime.ts";
 /** Real host commands against a local Azure REST subset and disposable SDK trackers. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -19,8 +20,8 @@ import { promisify } from "node:util";
 import test from "node:test";
 import * as runtimeSdk from "@unbrained/pm-cli/sdk";
 import { PmClient, createExtensionCommandSdk, runWithActiveExtensions, resolveRuntimeStatusRegistry, readSettings } from "@unbrained/pm-cli/sdk";
-import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension, { AdoClient, CommandError, EXIT_CODE, AdoResolutionService, ResolutionRefusal, RevisionConflict, resolutionDigest, resolutionFields, STATE_MAP, type ResolutionPlan, type ResolutionObserver, type AdoWorkItem, type AdoRelation, type JsonPatchOperation } from "../index.ts";
+import { createExtensionTestHarness, decodeToon } from "@unbrained/pm-cli/sdk/testing";
+import extension, { AdoClient, CommandError, EXIT_CODE, AdoResolutionService, ResolutionRefusal, RevisionConflict, resolutionDigest, resolutionFields, observeTriage, STATE_MAP, type TriageReport, type ResolutionPlan, type ResolutionObserver, type AdoWorkItem, type AdoRelation, type JsonPatchOperation } from "../index.ts";
 import { transport, buildWiql, localValues, remoteValues, IMPORT_STATE_MAP, stateMap, azureFields, ADO_FIELD_MAP, runSyncCommand, readLocalAgreement, type SyncCommandResult } from "../sync.ts";
 import { NativeWriteFence, NativeHistoryConflict } from "../history-fence.ts";
 import { runSyncCommand as runBuiltSyncCommand } from "../dist/sync.js";
@@ -263,7 +264,9 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
       assert.equal(req.method, "POST");
       assert.equal(typeof body!.query, "string");
       const marker = String(body!.query).match(/\[System.Tags\] CONTAINS '([^']+)'/u)?.[1];
-      const found = [...items.keys()].filter((id) => marker === undefined || String(items.get(id)!.fields["System.Tags"]).split(";").some((tag) => tag.trim() === marker));
+      const exact = String(body!.query).match(/\[System.Id\] = (\d+)$/u)?.[1];
+      const found = [...items.keys()].filter((id) => (exact === undefined || id === Number(exact)) &&
+        (marker === undefined || String(items.get(id)!.fields["System.Tags"]).split(";").some((tag) => tag.trim() === marker)));
       send(200, { queryType: "flat", queryResultType: "workItem", workItems: found.slice(0, Number(url.searchParams.get("$top") ?? items.size)).map((id) => ({ id, url: `${org}/_apis/wit/workItems/${id}` })) }); return;
     }
     if (url.pathname.endsWith("/workitemsbatch")) {
@@ -334,7 +337,10 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
   mkdirSync(join(root, "node_modules/@unbrained"), { recursive: true });
   symlinkSync(join(repo, "node_modules/@unbrained/pm-cli"), join(root, "node_modules/@unbrained/pm-cli"), "junction");
   writeFileSync(join(installed, "manifest.json"), readFileSync(join(repo, "manifest.json")));
-  const env: NodeJS.ProcessEnv = { ...process.env, NODE_OPTIONS: relocateNodePreloads(process.env.NODE_OPTIONS ?? "", repo), PM_AUTHOR: "fixture-agent", PM_NO_UPDATE_CHECK: "1", ADO_ORG_URL: org,
+  const home = join(root, "home"); mkdirSync(home);
+  const env: NodeJS.ProcessEnv = { ...process.env, NODE_OPTIONS: relocateNodePreloads(process.env.NODE_OPTIONS ?? "", repo),
+    HOME: home, XDG_CONFIG_HOME: join(home, ".config"), PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1",
+    PM_AUTHOR: "fixture-agent", PM_NO_UPDATE_CHECK: "1", ADO_ORG_URL: org,
     ADO_PROJECT: "Project", ADO_TOKEN: "synthetic-token" };
   delete env.ADO_STATUS_MAP;
   delete env.ADO_EXPORT_STATE_MAP;
@@ -354,8 +360,8 @@ async function fixture(t: test.TestContext, initial: AdoWorkItem[] = [workItem()
     } finally { process.env = before; process.chdir(cwd); }
   };
   /** Invoke the actual CLI parser, renderer and exit handling in a child process. */
-  const host = async (args: string[], overrides: Record<string, string> = {}) => {
-    try { const result = await run(process.execPath, [cli, "--pm-path", pmRoot, ...args], { cwd: root, env: { ...env, ...overrides }, maxBuffer: 8 * 1024 * 1024 }); return { ...result, code: 0 }; }
+  const host = async (args: string[], overrides: Record<string, string> = {}, tracker = pmRoot) => {
+    try { const result = await run(process.execPath, [cli, "--pm-path", tracker, ...args], { cwd: root, env: { ...env, ...overrides }, timeout: fixtureTestTimeoutMs, maxBuffer: 8 * 1024 * 1024 }); return { ...result, code: 0 }; }
     catch (error) { const result = error as { stdout: string; stderr: string; code: number }; return result; }
   };
   /** Apply custom registered fields through the real SDK in the tracker workspace. */
@@ -5165,3 +5171,668 @@ async function assertLegacyReplay(f: Awaited<ReturnType<typeof fixture>>, servic
   await assertReplayUnchanged(f, service, reviewed);
   assert.equal(f.requests.filter((request) => request.method === "PATCH").length, 1);
 }
+
+/** One fully witnessed real pm item with stable fixture coordinates. */
+async function triageItem(f: Awaited<ReturnType<typeof fixture>>, id: number, overrides: Record<string, unknown> = {}) {
+  const title = `Triage fixture ${id}`;
+  const base = { title, description: "", status: "open", priority: 2, tags: [], assignee: "",
+    ado_area_path: "", ado_iteration_path: "", relations: [] };
+  const fields: Record<string, unknown> = { ado_id: id, ado_rev: 1, ado_org_url: f.org, ado_project: "Project",
+    ado_sync_base: JSON.stringify(base), ...overrides };
+  const { item } = await f.pm.create({ id: `fixture-triage-${id}`, title, type: "Task", priority: 2,
+    field: Object.entries(fields).filter(([, value]) => value !== undefined).map(([field, value]) => `${field}=${value}`) });
+  return item;
+}
+
+/** Azure uses expanded work-item reads for the same public fixture fields. */
+function triageRemote(id: number, fields: Record<string, unknown> = {}, rev = 1): AdoWorkItem {
+  return workItem(id, { "System.TeamProject": "Project", "System.Title": `Triage fixture ${id}`, "System.Description": "",
+    "System.Tags": "", "System.AssignedTo": "", "System.AreaPath": "", "System.IterationPath": "", ...fields }, rev);
+}
+
+/** Run triage on the existing loopback contract server through the installed CLI. */
+async function triageCli(f: Awaited<ReturnType<typeof fixture>>, args: string[] = []) {
+  const { code, stdout, stderr } = await f.host(["ado", "triage", ...args, "--json"], {}, ".agents/pm");
+  assert.equal(code, 0, `${stdout}\n${stderr}`);
+  return { report: JSON.parse(stdout) as TriageReport, stdout };
+}
+
+/** Run the public SDK against the same authoritative tracker and HTTP fixture. */
+function triageSdk(f: Awaited<ReturnType<typeof fixture>>, options?: Parameters<typeof observeTriage>[4], sdk?: typeof runtimeSdk) {
+  return observeTriage(f.pmRoot, f.pm, { orgUrl: f.org, project: f.env.ADO_PROJECT!, token: f.env.ADO_TOKEN! }, transport, options, sdk);
+}
+
+test("triage partitions all evidence classes, including partial bases, unsafe removals and ambiguous identity", async (t) => {
+  const remotes = [
+    triageRemote(1), triageRemote(2, { "System.Title": "Remote drift" }, 2), triageRemote(3),
+    triageRemote(4, { "System.Title": "Remote mixed" }, 2), triageRemote(5, { "System.Title": "Remote conflict" }, 2),
+    triageRemote(6), triageRemote(10), triageRemote(11), triageRemote(12), triageRemote(13),
+    triageRemote(14, { "System.Title": undefined }), triageRemote(15, {}, 1), triageRemote(17), triageRemote(18),
+    triageRemote(19, { "System.State": "Secret unmapped state" }), triageRemote(20),
+  ];
+  const f = await fixture(t, remotes);
+  const items: runtimeSdk.ItemMetadata[] = [];
+  for (let id = 1; id <= 20; id++) {
+    items.push(await triageItem(f, id, {
+      ...(id === 6 ? { ado_sync_base: undefined } : {}),
+      ...(id === 8 || id === 9 || id === 16 ? { ado_id: 8 } : {}),
+      ...(id === 10 ? { ado_sync_intent: "{}" } : {}),
+      ...(id === 11 ? { ado_project: "Foreign", ado_id: 5 } : {}),
+      ...(id === 12 ? { ado_id: -1 } : {}),
+      ...(id === 13 ? { ado_sync_base: JSON.stringify({ ado_base_partial: 1, ado_base_fields: ["title"], title: "Triage fixture 13" }) } : {}),
+      ...(id === 15 ? { ado_rev: 2 } : {}),
+      ...(id === 17 ? { ado_id: undefined, ado_resolution_intent: "{}" } : {}),
+      ...(id === 18 ? { ado_sync_base: "{corrupt" } : {}),
+    }));
+  }
+  await f.pm.create({ id: "fixture-unlinked", title: "Unlinked fixture", type: "Task" });
+  await f.pm.update(items[2]!.id, { title: "Local drift" });
+  await f.pm.update(items[3]!.id, { description: "Local mixed" });
+  await f.pm.update(items[4]!.id, { title: "Local conflict" });
+  const related = `["System.LinkTypes.Related",1]`;
+  await f.pm.update(items[19]!.id, { dep: [`id=${items[0]!.id},kind=related`] });
+  await f.setFields(items[19]!.id, { ado_sync_base: JSON.stringify({ title: "Triage fixture 20", description: "", status: "open", priority: 2,
+    tags: [], assignee: "", ado_area_path: "", ado_iteration_path: "", relations: [related], ado_agreed_revisions: JSON.stringify({ relations: 2 }) }), ado_rev: 2 });
+  f.items.get(20)!.rev = 2;
+  f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/20` }];
+  const before = authoritativeDigest(f.pmRoot);
+  const { report, stdout } = await triageCli(f, ["--include-agreement", "--limit", "100"]);
+  const source = await f.command("triage", { limit: 100, items: items.map((item) => item.id).join(",") }) as unknown as TriageReport;
+  assert.deepEqual(source.rows.map(({ pm_id, class: kind, evidence }) => [pm_id, kind, evidence]),
+    report.rows.map(({ pm_id, class: kind, evidence }) => [pm_id, kind, evidence]));
+  const byId = new Map(report.rows.map((row) => [row.pm_id, row]));
+  const expected = ["agreement", "azure_changed", "pm_changed", "both_changed", "conflict", "no_base", "unavailable",
+    "invalid_identity", "invalid_identity", "unfinished_intent", "invalid_identity", "invalid_identity", "no_base",
+    "incomplete", "incomplete", "invalid_identity", "unfinished_intent", "incomplete", "incomplete", "conflict"];
+  assert.deepEqual(items.map((item) => byId.get(item.id)?.class), expected);
+  assert.deepEqual(report.rows.slice(0, 5).map((row) => row.pm_id), [11, 12, 16, 8, 9].map((id) => items[id - 1]!.id));
+  assert.deepEqual(byId.get(items[3]!.id)?.differing_fields, ["description", "title"]);
+  assert.deepEqual(byId.get(items[19]!.id)?.differing_fields, ["relations"]);
+  assert.match(byId.get(items[4]!.id)!.next_action!, / get /u,
+    "resolve-plan refuses a repeated number even when the other link is in a foreign scope");
+  assert.equal(byId.get(items[12]!.id)?.base_fields, 1);
+  assert.equal(byId.get(items[14]!.id)?.remote_rev, 1);
+  assert.deepEqual(report.totals, { invalid_identity: 5, unfinished_intent: 2, conflict: 2, unavailable: 1, incomplete: 4, no_base: 2,
+    both_changed: 1, pm_changed: 1, azure_changed: 1, agreement: 1, selected: 21, unlinked: 1 });
+  assert.equal(report.omission_receipt.has_omissions, false);
+  for (const row of report.rows) {
+    if (row.class === "agreement") {
+      assert.equal(row.next_action, null);
+      assert.equal(row.evidence, "equal_mapped_fields");
+    }
+    else assert.match(row.next_action!, / (?:get|ado (?:resolve-plan|sync)) /u);
+  }
+  assert.equal(report.azure_reads, 1);
+  assert.doesNotMatch(stdout, /Remote mixed|Local mixed|Remote conflict|Secret unmapped state|synthetic-token|Triage fixture/u);
+  assert.deepEqual(authoritativeDigest(f.pmRoot), before);
+  const selected = await triageCli(f, ["--items", `${items[7]!.id}, fixture-unlinked`]);
+  assert.equal(selected.report.totals.unlinked, 1);
+  assert.deepEqual(selected.report.rows.map((row) => row.class), ["invalid_identity", "unlinked"],
+    "an unselected duplicate still invalidates the link and an explicitly selected unlinked item gets a row");
+  assert.equal(selected.report.azure_reads, 0);
+  const sdkUnlinked = await triageSdk(f, { items: ["fixture-unlinked"] });
+  assert.equal(sdkUnlinked.rows[0]!.class, "unlinked");
+  assert.equal(sdkUnlinked.totals.unlinked, 1);
+});
+
+test("triage matches JSON and TOON, native command contracts and the emitted commands in a no-git tracker", {
+  timeout: fixtureTestTimeoutMs, skip: process.platform === "win32",
+}, async (t) => {
+  const f = await fixture(t, [triageRemote(1), triageRemote(2, { "System.Title": "New Azure title" }, 2), triageRemote(3, { "System.Title": "Remote conflict" }, 2)]);
+  const one = await triageItem(f, 1), two = await triageItem(f, 2), three = await triageItem(f, 3);
+  const storedUrl = `${f.org}/_apis/wit/workItems/4`;
+  const four = await triageItem(f, 4, { ado_url: storedUrl });
+  await f.pm.update(three.id, { title: "Local conflict" });
+  const bin = fixtureNodeOnlyBin(f.root);
+  symlinkSync(cli, join(bin, "pm"));
+  const home = join(f.root, "empty home"); mkdirSync(home);
+  const env = { ...f.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), PATH: bin, PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1" };
+  assert.equal(existsSync(join(f.root, ".git")), false);
+  assert.equal(existsSync(join(bin, "git")), false);
+  const before = authoritativeDigest(f.pmRoot);
+  const args = ["ado", "triage", "--items", [one.id, two.id, three.id, four.id].join(",")];
+  const json = await f.host([...args, "--json"], env);
+  assert.equal(json.code, 0, `${json.stdout}\n${json.stderr}`);
+  const toon = await f.host([...args, "--output-format", "toon"], env);
+  assert.equal(toon.code, 0, `${toon.stdout}\n${toon.stderr}`);
+  const report: TriageReport = JSON.parse(json.stdout);
+  const { rows, rows_encoding: encoding, omission_receipt, ...rest } = decodeToon(toon.stdout) as unknown as {
+    rows: Parameters<typeof runtimeSdk.decodePmTableRows>[0]["rows"];
+    rows_encoding: Parameters<typeof runtimeSdk.decodePmTableRows>[0]["encoding"];
+    omission_receipt: string;
+  };
+  assert.equal(omission_receipt, "complete");
+  const { rows: jsonRows, omission_receipt: jsonReceipt, next_cursor: cursor, ...jsonRest } = report;
+  assert.equal(jsonReceipt.has_omissions, false);
+  assert.equal(cursor, null);
+  assert.deepEqual(rest, jsonRest);
+  assert.deepEqual(runtimeSdk.decodePmTableRows({ rows, encoding }), jsonRows);
+  assert.deepEqual(report.rows.map((row) => row.class), ["conflict", "unavailable", "azure_changed", "agreement"]);
+  const sourceFull = await f.command("triage", { includeAgreement: true }) as unknown as TriageReport;
+  assert.deepEqual(sourceFull.rows.map((row) => row.class), report.rows.map((row) => row.class));
+  assert.ok(f.requests.every((request) => request.method === "POST" && request.path.includes("workitemsbatch")));
+  const actions = new Map<string, unknown>();
+  for (const row of report.rows) {
+    if (row.class === "agreement") {
+      assert.equal(row.next_action, null);
+      continue;
+    }
+    assert.match(row.next_action!, /--pm-path/u);
+    const result = await run("/bin/sh", ["-c", `${row.next_action} --json`], { cwd: home, env, timeout: fixtureTestTimeoutMs });
+    actions.set(row.class, JSON.parse(result.stdout));
+  }
+  assert.equal((actions.get("conflict") as { plan: ResolutionPlan }).plan.fields.find((field) => field.field === "title")?.conflict, true);
+  assert.deepEqual((actions.get("azure_changed") as SyncCommandResult).plans.map((plan) => [plan.pm_id, plan.import_fields]), [[two.id, ["title"]]]);
+  assert.equal(report.rows.find((row) => row.class === "unavailable")!.evidence, "not_returned_by_azure");
+  const local = (actions.get("unavailable") as { item?: runtimeSdk.ItemMetadata }).item;
+  assert.ok(local, "the emitted command must show the stored Azure coordinates");
+  assert.deepEqual([local.id, local.ado_url, local.ado_rev], [four.id, storedUrl, 1]);
+  const help = await f.host(["ado", "triage", "--help"], env);
+  assert.match(help.stdout, /--items[\s\S]*--include-agreement[\s\S]*--limit[\s\S]*--after/u);
+  const contract = await f.host(["contracts", "--command", "ado triage", "--json"], env);
+  assert.equal(contract.code, 0, `${contract.stdout}\n${contract.stderr}`);
+  for (const flag of ["--items", "--include-agreement", "--limit", "--after"]) assert.ok(contract.stdout.includes(flag), flag);
+  assert.deepEqual(authoritativeDigest(f.pmRoot), before);
+});
+
+/** Consume every JSON page in the requested view, counting actual Azure requests and bytes. */
+async function measureTriage(f: Awaited<ReturnType<typeof fixture>>, flags: string[], expectedRows: number) {
+  const rows: TriageReport["rows"] = [];
+  let totals: TriageReport["totals"] | undefined;
+  let bytes = 0, calls = 0, pages = 0;
+  let cursor: string | null = null;
+  do {
+    const from = f.requests.length;
+    const { report, stdout } = await triageCli(f, [...flags, ...(cursor === null ? [] : ["--after", cursor])]);
+    const requests = f.requests.slice(from);
+    assert.deepEqual(requests.map((request) => (request.body as { ids: number[] }).ids.length), [200, 4]);
+    assert.equal(report.azure_reads, requests.length);
+    totals ??= report.totals;
+    assert.deepEqual(report.totals, totals);
+    rows.push(...report.rows);
+    bytes += Buffer.byteLength(stdout);
+    calls += requests.length;
+    pages++;
+    assert.equal(report.omitted_rows, expectedRows - rows.length);
+    assert.equal(report.has_more, rows.length < expectedRows);
+    cursor = report.next_cursor;
+    assert.equal(report.has_more, cursor !== null);
+    assert.ok(pages <= Math.ceil(expectedRows / 20) && report.rows.length > 0, "each page must advance");
+  } while (cursor !== null);
+  assert.equal(new Set(rows.map((row) => row.pm_id)).size, expectedRows);
+  return { bytes, calls, pages, rows, totals };
+}
+
+test("triage measures the legacy route and pages a 204-item mixed project with two reads per page", { timeout: fixtureTestTimeoutMs }, async (t) => {
+  const f = await fixture(t, Array.from({ length: 204 }, (_, index) => triageRemote(index + 1)));
+  for (let id = 1; id <= 204; id++) await triageItem(f, id);
+  await f.pm.update("fixture-triage-2", { description: "Mixed local edit" });
+  await f.pm.update("fixture-triage-3", { title: "Local conflict" });
+  for (const id of [1, 2, 3]) {
+    const remote = f.items.get(id)!;
+    remote.rev++;
+    remote.fields["System.Title"] = "Public remote edit";
+  }
+  const before = authoritativeDigest(f.pmRoot);
+  const refresh = await f.host(["ado", "refresh-plan", "--fields", [...Object.keys(ADO_FIELD_MAP), "relations"].join(","), "--json"]);
+  const sync = await f.host(["ado", "sync", "--limit", "204", "--dry-run", "--json"]);
+  const resolve = await f.host(["ado", "resolve-plan", "--item", "fixture-triage-3", "--json"]);
+  assert.deepEqual([refresh.code, sync.code, resolve.code], [0, 4, 0], [refresh.stderr, sync.stderr, resolve.stderr].join("\n"));
+  const legacyCalls = f.requests.splice(0).length;
+  const legacyBytes = [refresh, sync, resolve].reduce((sum, result) => sum + Buffer.byteLength(result.stdout), 0);
+  assert.equal(legacyCalls, 6);
+  const defaultView = await measureTriage(f, [], 3);
+  const fullView = await measureTriage(f, ["--include-agreement"], 204);
+  assert.deepEqual(defaultView.rows.map((row) => row.class), ["conflict", "both_changed", "azure_changed"]);
+  assert.deepEqual(fullView.rows.slice(0, 3), defaultView.rows);
+  assert.equal(fullView.rows.filter((row) => row.class === "agreement").length, 201);
+  assert.equal(defaultView.totals?.selected, 204);
+  assert.equal(defaultView.totals?.agreement, 201);
+  assert.deepEqual(defaultView.totals, fullView.totals);
+  assert.equal(defaultView.pages, 1);
+  assert.equal(fullView.pages, 11);
+  assert.ok(defaultView.bytes < legacyBytes);
+  assert.ok(fullView.bytes > legacyBytes);
+  t.diagnostic(JSON.stringify({ legacyCalls, legacyBytes,
+    defaultPages: defaultView.pages, defaultCalls: defaultView.calls, defaultBytes: defaultView.bytes,
+    fullPages: fullView.pages, fullCalls: fullView.calls, fullBytes: fullView.bytes }));
+  t.diagnostic(JSON.stringify(defaultView.rows));
+  assert.deepEqual(authoritativeDigest(f.pmRoot), before);
+  const first = await triageSdk(f, { limit: 1 });
+  assert.equal(first.omitted_rows, 2);
+  assert.deepEqual(first.omission_receipt.omitted_field_groups, [
+    { name: "agreement_rows", restore_with: "--include-agreement" },
+    { name: "remaining_rows", restore_with: "--after <next_cursor>" },
+  ]);
+  await assert.rejects(triageSdk(f, { after: first.next_cursor!, includeAgreement: true }), { code: "stale_cursor" });
+  f.items.get(204)!.rev++;
+  const stale = await f.host(["ado", "triage", "--after", first.next_cursor!, "--json"]);
+  assert.equal(stale.code, 4, `${stale.stdout}\n${stale.stderr}`);
+  assert.equal(JSON.parse(stale.stdout).code, "stale_cursor");
+  const baseline = await triageSdk(f, { limit: 1 });
+  await f.pm.update("fixture-triage-204", { description: "Local drift past the page" });
+  await assert.rejects(triageSdk(f, { after: baseline.next_cursor! }), { code: "stale_cursor" });
+  const callCount = f.requests.length;
+  f.afterBatch(async () => { f.fail(503); });
+  await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+  assert.equal(f.requests.length - callCount, 2, "the second failed batch refuses the whole report");
+});
+
+test("triage observes active intents without leases, chmod or per-item proof reads", async (t) => {
+  const f = await fixture(t, [triageRemote(1, {}, 2), triageRemote(2)]);
+  const one = await triageItem(f, 1), two = await triageItem(f, 2);
+  const { path } = legacyBatchIntent(f, one, f.items.get(1)!, 1, "dispatched");
+  const other = legacyBatchIntent(f, one, f.items.get(1)!, 2, "prepared");
+  const directory = dirname(path);
+  const scope = resolutionDigest([f.org, "Example"]);
+  writeFileSync(join(directory, "foreign.json"), JSON.stringify({ scope }));
+  chmodSync(directory, 0o755);
+  const mode = statSync(directory).mode;
+  const before = authoritativeDigest(f.pmRoot);
+  const acquireLockLease = t.mock.fn(runtimeSdk.acquireLockLease);
+  const report = await triageSdk(f, { includeAgreement: true }, { ...runtimeSdk, acquireLockLease });
+  assert.equal(acquireLockLease.mock.callCount(), 0);
+  assert.deepEqual(report.rows.map((row) => [row.pm_id, row.class, row.evidence]), [
+    [one.id, "unfinished_intent", "active_outbox"], [two.id, "agreement", "equal_mapped_fields"],
+  ]);
+  assert.equal(statSync(directory).mode, mode);
+  assert.deepEqual(authoritativeDigest(f.pmRoot), before);
+  assert.equal(f.requests.length, 1);
+  assert.match(f.requests[0]!.path, /workitemsbatch/u);
+  const active = readFileSync(path, "utf8");
+  writeFileSync(path, active.replace("dispatched", "unproved"));
+  await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+  for (const corrupt of [{}, { scope: "unverified" }]) {
+    writeFileSync(path, JSON.stringify(corrupt));
+    await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+  }
+  writeFileSync(path, active);
+  const settled = join(directory, "settled-patches"); mkdirSync(settled);
+  renameSync(other.path, join(settled, other.name));
+  const readNames = fs.readdir;
+  const archiveDuringRead = t.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {
+    const names = await readNames(...args);
+    if (args[0] === directory) renameSync(path, join(settled, basename(path)));
+    return names;
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+  } finally {
+    archiveDuringRead.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal((await triageSdk(f)).totals.agreement, 2, "archives are outside the active journal");
+  renameSync(directory, `${directory}-previous`);
+  writeFileSync(directory, "unreadable journal directory");
+  await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+});
+
+test("triage refuses wrong projects and inconsistent batches, preserving authoritative bytes", async (t) => {
+  const f = await fixture(t, [triageRemote(1, { "System.TeamProject": "Different" })]);
+  await triageItem(f, 1);
+  const before = authoritativeDigest(f.pmRoot);
+  const wrong = await f.host(["ado", "triage", "--json"]);
+  assert.equal(wrong.code, 3, `${wrong.stdout}\n${wrong.stderr}`);
+  const refusal = JSON.parse(wrong.stdout);
+  assert.equal(refusal.code, "read_failure");
+  assert.doesNotMatch(wrong.stdout, /Different/u);
+  for (const value of [{ unexpected: [] }, { value: [triageRemote(1), triageRemote(1)] }, { value: [triageRemote(2)] },
+    { value: [{ ...triageRemote(1), relations: "truncated" }] }, { value: [triageRemote(1, {}, 0)] },
+    { value: [{ ...triageRemote(1), relations: [null] }] }]) {
+    f.response("workitemsbatch", value);
+    await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+  }
+  assert.deepEqual(authoritativeDigest(f.pmRoot), before);
+});
+
+test("triage validates selection, the SDK budget and continuation before returning evidence", async (t) => {
+  const f = await fixture(t, [triageRemote(1), triageRemote(2)]);
+  const one = await triageItem(f, 1);
+  await triageItem(f, 2);
+  for (const options of [{ limit: 0 }, { limit: 101 }, { limit: 1.5 }, { items: [] }, { items: [""] },
+    { items: [one.id, one.id] }, { items: ["fixture-missing"] }]) {
+    await assert.rejects(triageSdk(f, options), { code: "selection", exitCode: 2 });
+  }
+  assert.equal(f.requests.length, 0);
+  const noSdk = await f.host(["ado", "triage", "--json"], { ADO_TOKEN: "" });
+  assert.equal(noSdk.code, 2);
+  assert.equal(JSON.parse(noSdk.stdout).code, "configuration");
+  assert.equal((await f.command("triage", {}, { withoutSdk: true })).code, "configuration");
+  f.env.ADO_STATUS_MAP = "{invalid";
+  assert.equal((await f.command("triage")).code, "configuration");
+  delete f.env.ADO_STATUS_MAP;
+  await assert.rejects(triageSdk(f, {}, { ...runtimeSdk, resolveQueryCursorStart: undefined! }), { code: "configuration" });
+  await assert.rejects(triageSdk(f, { after: "malformed" }), { code: "stale_cursor" });
+  const allAgree = await triageCli(f);
+  assert.deepEqual(allAgree.report.rows, []);
+  assert.equal(allAgree.report.totals.selected, 2);
+  assert.equal(allAgree.report.totals.agreement, 2);
+  assert.equal(allAgree.report.omitted_rows, 0);
+  assert.equal(allAgree.report.has_more, false);
+  assert.equal(allAgree.report.next_cursor, null);
+  assert.deepEqual(allAgree.report.omission_receipt.omitted_field_groups, [{ name: "agreement_rows", restore_with: "--include-agreement" }]);
+  const first = await triageSdk(f, { limit: 1, includeAgreement: true });
+  await assert.rejects(triageSdk(f, { items: [one.id], after: first.next_cursor! }), { code: "stale_cursor" });
+  await assert.rejects(triageSdk(f, { after: first.next_cursor! }), { code: "stale_cursor" });
+  const last = await triageSdk(f, { after: first.next_cursor!, includeAgreement: true });
+  assert.equal(last.rows.length, 1);
+  assert.equal(last.omitted_rows, 0);
+  assert.equal(last.next_cursor, null);
+  assert.deepEqual(last.totals, first.totals);
+  const budgetItem = await triageItem(f, 3);
+  await assert.rejects(triageSdk(f, { scope: { path: "x".repeat(40_000) }, items: [budgetItem.id] }), { code: "output_budget" });
+});
+
+test("triage reports unavailable scope and normalizes GUID project reads and aliased statuses", async (t) => {
+  const f = await fixture(t, [triageRemote(1, { "System.State": "Active" }), triageRemote(2)]);
+  const guid = "00000000-0000-0000-0000-000000000001";
+  f.env.ADO_PROJECT = guid;
+  const one = await triageItem(f, 1, { ado_project: guid });
+  const two = await triageItem(f, 2, { ado_project: guid });
+  await f.setFields(one.id, { ado_sync_base: JSON.stringify({ ado_base_partial: 1, ado_base_fields: ["status"], status: "BLOCKED",
+    ado_agreed_revisions: JSON.stringify({ status: 1 }) }) }, ["ado_rev"]);
+  await f.pm.update(one.id, { status: "blocked" });
+  f.response(guid, { id: guid, name: "Project" });
+  const receipt = await triageSdk(f, { items: [one.id], maps: { exports: { " BLOCKED ": "Active" } } });
+  assert.equal(receipt.azure_reads, 2);
+  assert.deepEqual(f.requests.map((request) => request.method), ["GET", "POST"]);
+  assert.deepEqual(receipt.rows[0]!.base_revisions, { status: 1 });
+  assert.deepEqual(receipt.rows[0]!.differing_fields, []);
+  assert.equal(receipt.rows[0]!.class, "no_base");
+  f.afterBatch(async () => { await f.pm.update(two.id, { description: "Concurrent local edit" }); });
+  await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+});
+
+test("triage keeps unwitnessed graph evidence and malformed certified reads out of agreement", async (t) => {
+  const edge = { rel: "System.LinkTypes.Related", url: "unusable" };
+  const f = await fixture(t, [triageRemote(1), triageRemote(2), triageRemote(3)]);
+  const one = await triageItem(f, 1);
+  const two = await triageItem(f, 2, { ado_project: "Foreign", ado_sync_base: "{corrupt" });
+  const three = await triageItem(f, 3);
+  const unlinked = await f.pm.create({ id: "fixture-graph", title: "Graph boundary", type: "Task" });
+  f.items.get(1)!.relations = [edge];
+  assert.equal((await triageSdk(f, { items: [one.id] })).rows[0]!.evidence, "unmapped_relations");
+  delete f.items.get(1)!.relations;
+  await f.pm.update(three.id, { dep: [`id=${unlinked.item.id},kind=related`] });
+  const report = await triageSdk(f, { includeAgreement: true });
+  assert.equal(report.rows.find((row) => row.pm_id === two.id)?.class, "invalid_identity");
+  assert.equal(report.rows.find((row) => row.pm_id === three.id)?.evidence, "unmapped_relations");
+  assert.equal(report.rows.find((row) => row.pm_id === one.id)?.class, "agreement");
+  const readHistorySnapshot: typeof runtimeSdk.readHistorySnapshot = async (...args) => {
+    const history = await runtimeSdk.readHistorySnapshot(...args);
+    return { ...history, entries: args[1] === three.id ? [] : history.entries.map(({ record_hash: _hash, record_hash_version: _version, ...entry }) => entry) };
+  };
+  const legacy = await triageSdk(f, { items: [one.id, three.id] }, { ...runtimeSdk, readHistorySnapshot });
+  assert.equal(legacy.rows.find((row) => row.pm_id === three.id)?.local_rev, null);
+  assert.match(legacy.rows.find((row) => row.pm_id === one.id)!.local_rev!, /^[a-f0-9]{64}$/u);
+
+  const actual = await f.pm.listAllComplete();
+  const malformed = { listAllComplete: async () => ({ ...actual, count: actual.count + 1 }) };
+  const callCount = f.requests.length;
+  await assert.rejects(observeTriage(f.pmRoot, malformed, { orgUrl: f.org, project: "Project", token: "synthetic-token" }, transport),
+    { code: "read_failure", exitCode: 3 });
+  assert.equal(f.requests.length, callCount);
+});
+
+test("triage distinguishes a pending Azure creation from a linked creation receipt", async (t) => {
+  const f = await fixture(t, []);
+  const pending = await f.pm.create({ id: "fixture-creation", title: "Pending create", type: "Task" });
+  f.effect(503);
+  await assert.rejects(outbox(f).create(pending.item.id, "Task", { "System.Title": pending.item.title }));
+  const before = authoritativeDigest(f.pmRoot);
+  const pendingReport = await triageSdk(f);
+  assert.deepEqual(pendingReport.rows.map((row) => [row.pm_id, row.class, row.ado_id]), [[pending.item.id, "unfinished_intent", null]]);
+  assert.equal(pendingReport.azure_reads, 0);
+  assert.deepEqual(authoritativeDigest(f.pmRoot), before);
+
+  const linked = await f.pm.create({ id: "fixture-linked-create", title: "Linked create", type: "Task" });
+  const { remote } = await outbox(f).create(linked.item.id, "Task", { "System.Title": linked.item.title });
+  f.items.get(remote.id)!.fields["System.TeamProject"] = "Project";
+  await f.setFields(linked.item.id, { ado_id: remote.id, ado_rev: remote.rev, ado_org_url: f.org, ado_project: "Project",
+    ado_sync_base: JSON.stringify({ ...localValues(linked.item), relations: [] }) });
+  const options = { items: [linked.item.id] };
+  const linkedReport = await triageSdk(f, options);
+  assert.notEqual(linkedReport.rows[0]!.class, "unfinished_intent");
+  assert.equal(linkedReport.rows[0]!.ado_id, remote.id);
+  const path = intentFiles(f).find((candidate) => JSON.parse(readFileSync(candidate, "utf8")).item === linked.item.id)!;
+  const observed = JSON.parse(readFileSync(path, "utf8"));
+  for (const published of [true, false]) {
+    if (!published) await f.setFields(linked.item.id, {}, ["ado_sync_base"]);
+    for (const state of ["prepared", "dispatched", "observed", "rejected"] as const) {
+      writeFileSync(path, JSON.stringify({ ...observed, state, response: state === "observed" ? observed.response : undefined }));
+      const receipt = await triageSdk(f, options);
+      assert.equal(receipt.rows[0]!.class === "unfinished_intent", !published, `${state}: published=${published}`);
+    }
+  }
+
+  // The item was relinked by hand while its created work item stayed behind.
+  const other = triageRemote(remote.id + 40);
+  f.items.set(other.id, other);
+  await f.setFields(linked.item.id, { ado_id: other.id, ado_sync_base: JSON.stringify({ ...localValues(linked.item), relations: [] }) });
+  writeFileSync(path, JSON.stringify(observed));
+  const stray = (await triageSdk(f, options)).rows[0]!;
+  assert.deepEqual([stray.class, stray.evidence, stray.ado_id], ["unfinished_intent", "unlinked_creation", other.id]);
+  assert.match(stray.remedy!, new RegExp(`^Azure work item ${remote.id} was created`, "u"));
+  assert.match(stray.next_action!, / get /u);
+  const foreign = await triageItem(f, remote.id, { ado_org_url: "https://dev.azure.com/other" });
+  assert.equal((await triageSdk(f, options)).rows[0]!.evidence, "unlinked_creation", "a link in another organization owns nothing here");
+  const created = f.items.get(remote.id)!;
+  for (const gone of ["moved", "deleted"]) {
+    if (gone === "deleted") f.items.delete(remote.id);
+    else created.fields["System.TeamProject"] = "Elsewhere";
+    assert.notEqual((await triageSdk(f, options)).rows[0]!.class, "unfinished_intent", gone);
+    created.fields["System.TeamProject"] = "Project";
+    f.items.set(remote.id, created);
+  }
+  assert.equal((await triageSdk(f, options)).rows[0]!.evidence, "unlinked_creation");
+  const second = await f.pm.create({ id: "fixture-second-row", title: "Second row", type: "Task", field: ["ado_id=9001", `ado_org_url=${f.org}`, "ado_project=Project"] });
+  const paged = { items: [linked.item.id, second.item.id], limit: 1 };
+  const cursor = (await triageSdk(f, paged)).next_cursor!;
+  created.relations = [...created.relations ?? [], { rel: "Hyperlink", url: "https://example.test/note" }];
+  assert.equal((await triageSdk(f, { ...paged, after: cursor })).rows.length, 1, "relation order of a recorded creation is not evidence");
+  created.rev++;
+  await assert.rejects(triageSdk(f, { ...paged, after: cursor }), { code: "stale_cursor" });
+  created.fields["System.TeamProject"] = undefined;
+  await assert.rejects(triageSdk(f, options), { code: "read_failure" }, "a returned item without its project proves nothing");
+  created.fields["System.TeamProject"] = "Project";
+  await f.setFields(foreign.id, { ado_org_url: f.org, ado_project: "pROJECT" });
+  assert.notEqual((await triageSdk(f, options)).rows[0]!.class, "unfinished_intent", "another pm item now owns it");
+});
+
+test("triage keeps interrupted local sync visible while sync still honors its owned field", async (t) => {
+  const { f, item } = await importedFixture(t, [triageRemote(1)]);
+  advanceAzureFields(f, 1, { "System.Description": "First Azure edit" });
+  let interrupted = false;
+  const stopped = await f.observed("import", (event) => {
+    if (event.boundary === "local" && event.phase === "after" && event.operation === "update") {
+      interrupted = true;
+      throw new Error("Stopped after the local field update");
+    }
+  });
+  assert.equal(stopped.ok, false);
+  assert.equal(interrupted, true);
+  assert.equal((await f.pm.get(item.id)).item.description, "First Azure edit");
+
+  advanceAzureFields(f, 1, { "System.Description": "Second Azure edit" });
+  const before = authoritativeDigest(f.pmRoot);
+  const triaged = await triageSdk(f);
+  assert.equal(triaged.rows[0]!.class, "unfinished_intent");
+  assert.equal(triaged.rows[0]!.evidence, "local_sync_intent");
+  const sync = await f.command("sync", { dryRun: true });
+  assert.equal(sync.ok, true, JSON.stringify(sync));
+  assert.deepEqual(sync.plans.map((plan) => [plan.import_fields, plan.export_fields]), [[["description"], []]]);
+  assert.deepEqual(authoritativeDigest(f.pmRoot), before);
+});
+
+test("triage review 1 ignores a rejected PATCH after later agreement", async (t) => {
+  const { f, item } = await importedFixture(t, [triageRemote(1)]);
+  await f.pm.update(item.id, { title: "Losing local edit" });
+  f.race();
+  assert.equal((await f.command("sync")).code, "ADO_CONFLICT");
+  const journal = intentFiles(f);
+  assert.equal(journal.length, 1);
+  assert.equal(JSON.parse(readFileSync(journal[0]!, "utf8")).state, "rejected");
+  await f.pm.update(item.id, { title: String(f.items.get(1)!.fields["System.Title"]) });
+  assert.equal((await f.command("sync")).ok, true);
+  assert.equal(JSON.parse(readFileSync(journal[0]!, "utf8")).state, "rejected");
+  const report = await triageSdk(f, { items: [item.id] });
+  assert.equal(report.rows[0]!.class, "agreement");
+});
+
+test("triage review 2 emitted sync preview opens the journal read-only", async (t) => {
+  const f = await fixture(t, [triageRemote(1, { "System.Title": "Remote edit" }, 2)]);
+  const item = await triageItem(f, 1);
+  const { path } = legacyBatchIntent(f, item, f.items.get(1)!, 1, "rejected");
+  const directory = dirname(path);
+  chmodSync(directory, 0o755);
+  const mode = statSync(directory).mode;
+  await f.pm.create({ title: "Unlinked owner candidate", type: "Task" });
+  const ownerScopedBefore = authoritativeDigest(f.pmRoot);
+  const originalChmod = fs.chmod;
+  const rejectingChmod = t.mock.method(fs, "chmod", async (file: Parameters<typeof fs.chmod>[0], permission: Parameters<typeof fs.chmod>[1]) => {
+    if (file === directory) throw Object.assign(new Error("Fixture mounted read-only"), { code: "EROFS" });
+    return originalChmod(file, permission);
+  });
+  syncBuiltinESMExports();
+  try {
+    const boundaries: string[] = [];
+    const result = await f.observed("sync", (event) => { boundaries.push(event.boundary); },
+      { dryRun: true, limit: 1, wiql: "SELECT [System.Id] FROM WorkItems WHERE [System.Id] = 1" });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.plans[0]!.import_fields, ["title"]);
+    assert.deepEqual(authoritativeDigest(f.pmRoot), ownerScopedBefore);
+    assert.ok(boundaries.length > 0 && boundaries.every((entry) => entry === "remote"));
+    assert.ok(f.requests.every((entry) => !entry.path.includes("/workitems/$") && entry.method !== "PATCH"));
+    assert.equal(statSync(directory).mode, mode);
+    assert.equal(rejectingChmod.mock.calls.filter(({ arguments: args }) => args[0] === directory).length, 0);
+  } finally { rejectingChmod.mock.restore(); syncBuiltinESMExports(); }
+
+});
+
+test("triage review 3 identifies missing export status mappings before suggesting an action", async (t) => {
+  const f = await fixture(t, [triageRemote(1), triageRemote(2, { "System.Title": "Independent Azure edit" }, 2)]);
+  await f.pm.schemaAddStatus("review_stage", { role: ["active"] });
+  for (const id of [1, 2]) {
+    const item = await triageItem(f, id);
+    await f.pm.update(item.id, { status: "review_stage" });
+    const preview = await f.command("sync", { dryRun: true, limit: 1,
+      wiql: `SELECT [System.Id] FROM WorkItems WHERE [System.Id] = ${id}` });
+    assert.match(preview.error!, /ADO_EXPORT_STATE_MAP/u);
+  }
+  const report = await triageSdk(f);
+  assert.deepEqual(report.rows.map((row) => [row.class, row.evidence]), [
+    ["both_changed", "missing_export_state_map"], ["pm_changed", "missing_export_state_map"],
+  ]);
+  for (const row of report.rows) {
+    assert.match(row.remedy!, /ADO_EXPORT_STATE_MAP/u);
+    assert.match(row.next_action!, / get /u);
+    assert.doesNotMatch(JSON.stringify(row), /review_stage/u);
+  }
+  const configured = await triageSdk(f, { maps: { exports: { review_stage: "Active" } } });
+  assert.deepEqual(configured.rows.map((row) => row.evidence), ["pull_and_push", "push_only"]);
+});
+
+test("triage review 4 distinguishes a removed selection from a fresh unknown ID", async (t) => {
+  const f = await fixture(t, [triageRemote(1), triageRemote(2)]);
+  const one = await triageItem(f, 1), two = await triageItem(f, 2);
+  const items = `${one.id},${two.id}`;
+  const first = await triageCli(f, ["--items", items, "--limit", "1"]);
+  const settings = await readSettings(f.pmRoot);
+  const cursor = runtimeSdk.decodeQueryCursorEnvelope(first.report.next_cursor!);
+  const staleBoundary = runtimeSdk.encodeQueryCursor(cursor.fingerprint, "fixture-absent", undefined, cursor.snapshot);
+  await assert.rejects(triageSdk(f, { items: [one.id, two.id], after: staleBoundary }), { code: "stale_cursor", exitCode: 4 });
+  const withoutSnapshot = runtimeSdk.encodeQueryCursor(cursor.fingerprint, cursor.after_id, cursor.after_index);
+  await assert.rejects(triageSdk(f, { items: [one.id, two.id], after: withoutSnapshot }), { code: "stale_cursor", exitCode: 4 });
+  f.afterBatch(async () => { await f.pm.update(two.id, { description: "Local edit during the continuation" }); });
+  await assert.rejects(triageSdk(f, { items: [one.id, two.id], after: first.report.next_cursor! }), { code: "stale_cursor", exitCode: 4 });
+  await fs.unlink(runtimeSdk.getItemPath(f.pmRoot, two.type, two.id, settings.item_format));
+  await assert.rejects(triageSdk(f, { items: [one.id, two.id], after: first.report.next_cursor! }), { code: "stale_cursor", exitCode: 4 });
+  const resumed = await f.host(["ado", "triage", "--items", items, "--after", first.report.next_cursor!, "--json"]);
+  const fresh = await f.host(["ado", "triage", "--items", items, "--json"]);
+  assert.deepEqual([resumed.code, JSON.parse(resumed.stdout).code, fresh.code, JSON.parse(fresh.stdout).code],
+    [4, "stale_cursor", 2, "selection"]);
+});
+
+test("triage review 5 accepts Azure project name casing and still refuses a different project", async (t) => {
+  const f = await fixture(t, [triageRemote(1, { "System.TeamProject": "Different" })]);
+  await triageItem(f, 1);
+  await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+  f.items.get(1)!.fields["System.TeamProject"] = "pROJECT";
+  assert.equal((await triageSdk(f)).totals.agreement, 1);
+});
+
+test("triage review 6 refuses conflicting aliases as configuration", async (t) => {
+  const f = await fixture(t, [triageRemote(1)]);
+  await triageItem(f, 1);
+  const conflict = { closed: "Done", " CLOSED ": "Closed" };
+  const result = await f.host(["ado", "triage", "--json"], { ADO_EXPORT_STATE_MAP: JSON.stringify(conflict) });
+  await assert.rejects(triageSdk(f, { maps: { exports: conflict } }), { code: "configuration", exitCode: 2 });
+  assert.deepEqual([result.code, JSON.parse(result.stdout).code, f.requests.length], [2, "configuration", 0]);
+});
+
+test("triage review 7 emitted commands use shell maps independently of the SDK", async (t) => {
+  const f = await fixture(t, [triageRemote(1, { "System.State": "Review", "System.Title": "Remote edit" }, 2)]);
+  await triageItem(f, 1);
+  const report = await triageSdk(f, { maps: { imports: { Review: "open" } } });
+  const wiql = "SELECT [System.Id] FROM WorkItems WHERE [System.Id] = 1";
+  assert.match(report.rows[0]!.next_action!, /ado sync --dry-run --limit 1 --wiql/u);
+  assert.doesNotMatch(report.rows[0]!.next_action!, /ADO_STATUS_MAP|Review/u);
+  const args = ["ado", "sync", "--dry-run", "--limit", "1", "--wiql", wiql, "--json"];
+  const absent = await f.host(args);
+  assert.match(JSON.parse(absent.stdout).error, /Unmapped Azure state/u);
+  const matching = await f.host(args, { ADO_STATUS_MAP: JSON.stringify({ Review: "open" }) });
+  assert.equal(matching.code, 0, matching.stdout + matching.stderr);
+  assert.deepEqual(JSON.parse(matching.stdout).plans[0].import_fields, ["title"]);
+  const guide = readFileSync(join(repo, "README.md"), "utf8").split("## Triage linked work items")[1]!.split("## Inspect linked")[0]!;
+  assert.match(guide, /same `ADO_STATUS_MAP` and\s+`ADO_EXPORT_STATE_MAP` overrides/u);
+  const types = readFileSync(join(repo, "dist/triage.d.ts"), "utf8");
+  assert.match(types, /shell's ADO_STATUS_MAP and\s+\* ADO_EXPORT_STATE_MAP to the same overrides/u);
+});
+
+test("triage keeps one damaged item with a recorded PATCH from failing the whole report", async (t) => {
+  const f = await fixture(t, [triageRemote(1, {}, 3), triageRemote(2)]);
+  const damaged = await triageItem(f, 1, { ado_rev: 2 });
+  await triageItem(f, 2);
+  legacyBatchIntent(f, damaged, f.items.get(1)!, 1, "observed");
+  await f.setFields(damaged.id, { ado_sync_base: "not JSON" });
+  const report = await triageSdk(f, { includeAgreement: true });
+  assert.deepEqual(report.rows.map((row) => [row.ado_id, row.class]), [[1, "unfinished_intent"], [2, "agreement"]]);
+  assert.match(report.rows[0]!.next_action!, / get /u);
+});
+
+test("triage review 1 uses the sync PATCH state, revision and witness gates", async (t) => {
+  const cases: { state: OutboxState; acknowledged: number; remote: number; witnessed?: boolean; patchTarget?: number; unfinished: boolean }[] = [
+    { state: "prepared", acknowledged: 1, remote: 2, unfinished: false },
+    { state: "rejected", acknowledged: 1, remote: 2, unfinished: false },
+    { state: "dispatched", acknowledged: 1, remote: 2, unfinished: true },
+    { state: "observed", acknowledged: 1, remote: 2, unfinished: true },
+    { state: "dispatched", acknowledged: 2, remote: 3, unfinished: false },
+    { state: "observed", acknowledged: 2, remote: 3, witnessed: true, unfinished: true },
+    { state: "observed", acknowledged: 1, remote: 1, unfinished: false },
+    { state: "dispatched", acknowledged: 1, remote: 2, patchTarget: 1, unfinished: false },
+  ];
+  const f = await fixture(t, cases.map(({ remote }, index) => triageRemote(index + 1, {}, remote)));
+  for (const [index, scenario] of cases.entries()) {
+    const id = index + 1;
+    const item = await triageItem(f, id, { ado_rev: scenario.acknowledged });
+    legacyBatchIntent(f, item, f.items.get(scenario.patchTarget ?? id)!, 1, scenario.state);
+    if (scenario.witnessed) await f.setFields(item.id, {
+      ado_sync_base: JSON.stringify({ ...localValues(item), relations: [], ado_agreed_revisions: JSON.stringify({ title: 2 }) }),
+    });
+  }
+  const report = await triageSdk(f, { includeAgreement: true });
+  assert.equal(report.azure_reads, 1, "journal inspection adds no proof reads");
+  for (const [index, scenario] of cases.entries()) {
+    assert.equal(report.rows.find((row) => row.ado_id === index + 1)?.class,
+      scenario.unfinished ? "unfinished_intent" : "agreement", JSON.stringify(scenario));
+  }
+  const malformedPath = intentFiles(f).find((path) => JSON.parse(readFileSync(path, "utf8")).remote === 3)!;
+  const record = JSON.parse(readFileSync(malformedPath, "utf8"));
+  for (const invalid of [{ state: "unknown" }, { revision: undefined }]) {
+    writeFileSync(malformedPath, JSON.stringify({ ...record, ...invalid }));
+    const refused = await f.command("sync", { dryRun: true });
+    assert.equal(refused.code, "ADO_CONFLICT");
+    assert.match(refused.error!, /outbox intent is invalid/u);
+  }
+});

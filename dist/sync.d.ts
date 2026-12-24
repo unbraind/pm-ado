@@ -1,8 +1,9 @@
 import { type ValueNormalization, type StatusReferenceNormalization } from "./normalization.ts";
+import { loadResolutionSdk } from "./resolution.ts";
 import { type SyncObserver } from "./sync-outbox.ts";
 import type { CommandHandlerContext, FlagDefinition } from "@unbrained/pm-cli/sdk/authoring";
 import type { ItemMetadata, PmCreateActionOptions, PmUpdateActionOptions, PmClient } from "@unbrained/pm-cli/sdk";
-import { type AdoConfig, type AdoRelation, type AdoWorkItem } from "./index.ts";
+import { exportRelations, type AdoConfig, type AdoRelation, type AdoWorkItem, type JsonPatchOperation } from "./index.ts";
 /** Default Azure state names mapped to local lifecycle states. */
 export declare const IMPORT_STATE_MAP: Readonly<Record<string, string>>;
 /** Shared flags are typed by the host, which also owns JSON/TOON rendering. */
@@ -158,6 +159,36 @@ export interface OwnedEffect {
 }
 /** Choose each key from its witnessed base or the latest proof for that exact owned field. */
 export declare function mergeSyncValues(local: Values, remote: Values, base: Values | undefined, effect?: OwnedEffect | readonly OwnedEffect[], normalization?: ValueNormalization): Record<string, "equal" | "local" | "remote" | "conflict">;
+/** Read native sync witnesses without capturing a write fence or taking a lease. */
+export declare function inspectSyncHistory(sdk: ReturnType<typeof loadResolutionSdk>, pmRoot: string, item: ItemMetadata, normalization: ValueNormalization): Promise<{
+    foreign: Set<string>;
+    owned: Set<string>;
+    initial: Set<string>;
+    observed: number;
+    last: import("@unbrained/pm-cli/sdk").HistoryEntry | undefined;
+}>;
+/** Reasons a linked row cannot participate in the scoped one-to-one identity index. */
+export type SyncIdentityProblem = "foreign_scope" | "invalid_id" | "duplicate_id";
+/** Index the entire tracker; previews may retain per-item problems while sync refuses the first. */
+export declare function indexSyncIdentities(items: readonly ItemMetadata[], config: AdoConfig, onInvalid?: (item: ItemMetadata, reason: SyncIdentityProblem) => void): {
+    identities: Map<number, string>;
+    invalid: Map<string, SyncIdentityProblem>;
+    foreignIds: Set<number>;
+};
+/** Build the same canonical linked snapshots and export diagnostics for sync and triage. */
+export declare function linkedSyncValues(remote: AdoWorkItem, localFields: Values, remoteFields: Values, config: AdoConfig, identities: ReadonlyMap<number, string>, pm: Pick<PmClient, "listAllComplete">, onPlan?: (plan: Awaited<ReturnType<typeof exportRelations>>) => void): Promise<{
+    l: Values;
+    r: Values;
+    relationPlan: {
+        operations: JsonPatchOperation[];
+        unmapped: import("./index.ts").RelationDiagnostic[];
+        unmappedLocal: import("./index.ts").UnmappedPmRelation[];
+    };
+}>;
+/** Select the sync direction after native-history ownership is applied. */
+export declare function syncDirection(key: string, local: Values, remote: Values, decision: "equal" | "local" | "remote" | "conflict", foreign: ReadonlySet<string> | undefined, owned: ReadonlySet<string> | undefined): "conflict" | "equal" | "local" | "remote";
+/** Additive import cannot enact a remote deletion of recognized local edges. */
+export declare function removesLocalRelations(local: Values, remote: Values): boolean;
 /** Execute the real REST transport; failures are converted to stable command receipts. */
 export declare function transport(method: string, url: string, body: string | undefined, headers: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<{
     status: number;

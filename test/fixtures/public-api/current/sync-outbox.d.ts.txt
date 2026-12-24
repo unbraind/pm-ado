@@ -36,6 +36,15 @@ export interface CreatedRemote {
 }
 /** Recognize only the reserved complete marker, preserving ordinary user tags. */
 export declare function isProtocolTag(tag: string): boolean;
+/**
+ * Inspect scoped active intents without leases, chmod, remote proof reads or settlement.
+ * `strays` holds recorded Azure IDs created for a pm item that now links elsewhere, while no pm item in `linked` owns them.
+ * The caller checks that they still exist.
+ */
+export declare function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[], remotes: ReadonlyMap<number, AdoWorkItem>, linked: ReadonlySet<number>): Promise<{
+    pending: Map<string, string[]>;
+    strays: Map<string, number>;
+}>;
 /** Serialize shared-tracker effects with SDK leases and atomically persisted private intents. */
 export declare class SyncOutbox {
     private readonly sdk;
@@ -44,23 +53,20 @@ export declare class SyncOutbox {
     private readonly author;
     private readonly client;
     private readonly observer;
+    private readonly dryRun;
     private readonly patches;
     private migrationAttempts;
     private migrationElapsed;
     private migrationProofElapsed;
     /** Bind the existing real Azure client and tracker to one attributable caller. */
-    constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk?: ReturnType<typeof loadResolutionSdk>);
+    constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk?: ReturnType<typeof loadResolutionSdk>, dryRun?: boolean);
     private readonly project;
     /** Derive the stable creation marker without exposing local identity in Azure tags. */
     private marker;
     /** Persist through the SDK's atomic file writer, with private file permissions. */
     private save;
-    /** Harden the private journal directory before every journal read or write. */
+    /** Certify the private journal directory and harden permissions only during applying commands. */
     private journalDirectory;
-    /** Reject non-regular journal paths so a symlink cannot redirect private intent contents. */
-    private certifyJournalFile;
-    /** Read an exact journal entry, allowing a missing name after a concurrent archive. */
-    private readIntent;
     /** Read settled evidence by identity without enumerating the archive. */
     private archivedIntent;
     /** A listed active intent can only disappear once its replacement has been published. */
@@ -85,8 +91,6 @@ export declare class SyncOutbox {
     private archivePatch;
     /** Keep the first create plan stable across local edits, under a fenced SDK lease. */
     private withIntent;
-    /** Refuse altered scope, ownership or plan bytes before consulting remote identities. */
-    private validate;
     /** Record successful effect proof, including a response recovered by marker lookup. */
     private accept;
     /** One outcome policy for every create/PATCH, with dispatch durable before effects. */

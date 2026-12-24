@@ -277,7 +277,7 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
         }
         rows.sort((a, b) => classes.indexOf(a.class) - classes.indexOf(b.class) || compareIds(a.pm_id, b.pm_id));
         const view = includeAgreement ? rows : rows.filter((row) => row.class !== "agreement");
-        const evidenceSnapshot = resolutionDigest([localSnapshot, [...pending], [...strays].map(([item, id]) => [item, created.get(id)]), rows.map((row) => row.local_rev),
+        const evidenceSnapshot = resolutionDigest([localSnapshot, [...pending], [...strays].map(([item, id]) => [item, created.get(id).rev]), rows.map((row) => row.local_rev),
             [...remoteById].sort(([a], [b]) => a - b)]);
         if (cursorSnapshot !== undefined && cursorSnapshot !== evidenceSnapshot)
             throw new TriageRefusal("stale_cursor");

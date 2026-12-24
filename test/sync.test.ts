@@ -5629,6 +5629,8 @@ test("triage distinguishes a pending Azure creation from a linked creation recei
   const second = await f.pm.create({ id: "fixture-second-row", title: "Second row", type: "Task", field: ["ado_id=9001", `ado_org_url=${f.org}`, "ado_project=Project"] });
   const paged = { items: [linked.item.id, second.item.id], limit: 1 };
   const cursor = (await triageSdk(f, paged)).next_cursor!;
+  created.relations = [...created.relations ?? [], { rel: "Hyperlink", url: "https://example.test/note" }];
+  assert.equal((await triageSdk(f, { ...paged, after: cursor })).rows.length, 1, "relation order of a recorded creation is not evidence");
   created.rev++;
   await assert.rejects(triageSdk(f, { ...paged, after: cursor }), { code: "stale_cursor" });
   created.fields["System.TeamProject"] = undefined;

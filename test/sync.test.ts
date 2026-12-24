@@ -5615,7 +5615,18 @@ test("triage distinguishes a pending Azure creation from a linked creation recei
   assert.deepEqual([stray.class, stray.evidence, stray.ado_id], ["unfinished_intent", "unlinked_creation", other.id]);
   assert.match(stray.remedy!, new RegExp(`^Azure work item ${remote.id} was created`, "u"));
   assert.match(stray.next_action!, / get /u);
-  await triageItem(f, remote.id);
+  const foreign = await triageItem(f, remote.id, { ado_org_url: "https://dev.azure.com/other" });
+  assert.equal((await triageSdk(f, options)).rows[0]!.evidence, "unlinked_creation", "a link in another organization owns nothing here");
+  const created = f.items.get(remote.id)!;
+  for (const gone of ["moved", "deleted"]) {
+    if (gone === "deleted") f.items.delete(remote.id);
+    else created.fields["System.TeamProject"] = "Elsewhere";
+    assert.notEqual((await triageSdk(f, options)).rows[0]!.class, "unfinished_intent", gone);
+    created.fields["System.TeamProject"] = "Project";
+    f.items.set(remote.id, created);
+  }
+  assert.equal((await triageSdk(f, options)).rows[0]!.evidence, "unlinked_creation");
+  await f.setFields(foreign.id, { ado_org_url: f.org });
   assert.notEqual((await triageSdk(f, options)).rows[0]!.class, "unfinished_intent", "another pm item now owns it");
 });
 

@@ -321,7 +321,8 @@ Triage counts active PATCH records only when the current linked revision and
 field witnesses make them eligible for sync recovery or archival. A create
 record stays relevant until its local link, base and revision have been
 published. If the pm item links elsewhere by then and no pm item owns the
-created work item, the row reports `unlinked_creation` and names its Azure ID. Sync dry runs read the journal and may read Azure revision evidence.
+created work item, the row reports `unlinked_creation` and names its Azure ID, as
+long as Azure still returns it from the configured project. Sync dry runs read the journal and may read Azure revision evidence.
 They leave authoritative tracker and journal files and directory modes intact.
 They take no write lease and archive no records. The pm SDK may maintain
 disposable derived read caches.
@@ -329,7 +330,8 @@ disposable derived read caches.
 Each page rereads the selection, so P pages cost `P × ceil(N / 200)` expanded
 Azure batch reads, plus P project lookups for a project GUID when N is positive,
 where N counts unique, valid linked IDs selected for reading. A GUID lookup
-requires Project and Team read access. Both Azure operations are reads,
+requires Project and Team read access. A recorded creation that no pm item owns
+adds one batch read, and one more lookup for a project GUID. Both Azure operations are reads,
 including the HTTP POST to the work-items batch endpoint. Triage takes no write
 lease and leaves authoritative tracker, history and outbox files unchanged.
 

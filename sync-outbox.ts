@@ -197,7 +197,8 @@ function maySettlePatch(intent: Intent, item: ItemMetadata): boolean {
 
 /**
  * Inspect scoped active intents without leases, chmod, remote proof reads or settlement.
- * `strays` names Azure items created for a pm item that now links elsewhere, while no pm item in `linked` owns them.
+ * `strays` holds recorded Azure IDs created for a pm item that now links elsewhere, while no pm item in `linked` owns them.
+ * The caller checks that they still exist.
  */
 export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[],
   remotes: ReadonlyMap<number, AdoWorkItem>, linked: ReadonlySet<number>) {
@@ -222,6 +223,7 @@ export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items
       if (!needsCreationRecovery(item)) {
         if (intent.response === undefined || linked.has(intent.response.id)) continue;
         strays.set(item.id, intent.response.id);
+        continue;
       }
     } else {
       if (!matchesAdvancedPatch(intent, item, remotes.get(intent.remote)) || !hasPatchOutcome(intent)) continue;

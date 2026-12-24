@@ -190,21 +190,35 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
         let azureReads = 0;
         const client = new AdoClient(config, (...args) => { azureReads++; return request(...args); });
         const remoteById = new Map();
+        /** Match returned items against the configured project; Azure project names ignore case. */
+        const projectFilter = async () => {
+            const project = normalizeScopeValue((await client.resolveProject()).name).toLowerCase();
+            return (remote) => {
+                const returned = remote.fields?.["System.TeamProject"];
+                return typeof returned === "string" && normalizeScopeValue(returned).toLowerCase() === project;
+            };
+        };
         if (ids.size) {
-            const { name } = await client.resolveProject();
+            const inProject = await projectFilter();
             const batch = await client.getWorkItemsReport([...ids].sort((a, b) => a - b), { relations: true });
             const missing = new Set(batch.missing);
-            const project = normalizeScopeValue(name).toLowerCase();
             for (const remote of batch.items) {
-                const returnedProject = remote.fields?.["System.TeamProject"];
                 if (!ids.has(remote.id) || remoteById.has(remote.id) || missing.has(remote.id) || !coordinate(remote.rev) ||
-                    typeof returnedProject !== "string" || normalizeScopeValue(returnedProject).toLowerCase() !== project || remote.relations !== undefined && !Array.isArray(remote.relations)) {
+                    !inProject(remote) || remote.relations !== undefined && !Array.isArray(remote.relations)) {
                     throw new TriageRefusal("read_failure");
                 }
                 remoteById.set(remote.id, remote);
             }
         }
-        const { pending, strays } = await inspectSyncOutbox(pmRoot, config, selected, remoteById, new Set(all.map((item) => Number(item.ado_id))));
+        const { pending, strays } = await inspectSyncOutbox(pmRoot, config, selected, remoteById, new Set(all.filter((item) => invalid.get(item.id) !== "foreign_scope").map((item) => Number(item.ado_id))));
+        if (strays.size) {
+            const inProject = await projectFilter();
+            const { items: found } = await client.getWorkItemsReport([...new Set(strays.values())].sort((a, b) => a - b));
+            const present = new Set(found.filter(inProject).map((remote) => remote.id));
+            for (const [item, id] of strays)
+                if (!present.has(id))
+                    strays.delete(item);
+        }
         const totals = { ...Object.fromEntries(classes.map((key) => [key, 0])), selected: selected.length };
         const rows = [];
         const reader = { listAllComplete: async () => snapshot };
@@ -266,7 +280,7 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
         }
         rows.sort((a, b) => classes.indexOf(a.class) - classes.indexOf(b.class) || compareIds(a.pm_id, b.pm_id));
         const view = includeAgreement ? rows : rows.filter((row) => row.class !== "agreement");
-        const evidenceSnapshot = resolutionDigest([localSnapshot, [...pending], rows.map((row) => row.local_rev),
+        const evidenceSnapshot = resolutionDigest([localSnapshot, [...pending], [...strays], rows.map((row) => row.local_rev),
             [...remoteById].sort(([a], [b]) => a - b)]);
         if (cursorSnapshot !== undefined && cursorSnapshot !== evidenceSnapshot)
             throw new TriageRefusal("stale_cursor");

@@ -119,7 +119,8 @@ function maySettlePatch(intent, item) {
 }
 /**
  * Inspect scoped active intents without leases, chmod, remote proof reads or settlement.
- * `strays` names Azure items created for a pm item that now links elsewhere, while no pm item in `linked` owns them.
+ * `strays` holds recorded Azure IDs created for a pm item that now links elsewhere, while no pm item in `linked` owns them.
+ * The caller checks that they still exist.
  */
 export async function inspectSyncOutbox(pmRoot, config, items, remotes, linked) {
     const directory = journalPath(pmRoot);
@@ -152,6 +153,7 @@ export async function inspectSyncOutbox(pmRoot, config, items, remotes, linked) 
                 if (intent.response === undefined || linked.has(intent.response.id))
                     continue;
                 strays.set(item.id, intent.response.id);
+                continue;
             }
         }
         else {

@@ -171,9 +171,12 @@ export async function simulateMove(config, request, options, normalization) {
         throw new MoveRefusal("remote_failure");
     }
 }
-/** Give a requested path the project spelling Azure uses for the item's current path, or keep the current path. */
+/** Give a requested path the spelling Azure uses for the same project, or keep the current path. */
 function inProject(requested, current) {
-    return requested === undefined ? current : [current.split("\\")[0], ...requested.split("\\").slice(1)].join("\\");
+    if (requested === undefined)
+        return current;
+    const [root, ...rest] = requested.split("\\"), azureRoot = current.split("\\")[0];
+    return projectKey(root) === projectKey(azureRoot) ? [azureRoot, ...rest].join("\\") : requested;
 }
 /** Read the complete host snapshot and delegate rendering to the pm command runtime. */
 export async function runMoveCommand(ctx) {

@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#146","github_author:unbraind"
 created_at: "2026-11-29T14:37:29Z"
-updated_at: "2026-12-12T15:38:21.259Z"
+updated_at: "2026-12-24T07:34:58.851Z"
 closed_at: "2026-11-30T23:16:24Z"
 completed_at: "2026-11-30T23:16:24Z"
 author: pm-github
-release: v2026.11.29
+release: v2026.12.14
 comments[4]{created_at,author,text}:
   "2026-11-30T22:02:41.748Z",codex-agent,"Reproduced from the current package script in a non-git directory with a small release:check probe. Default POSIX npm reached the probe with quick depth and returned its exit code 23. A cmd.exe first-word simulation under npm tried to resolve PM_TEST_DEPTH=quick as the command, returned ENOENT and never reached the probe. npm documents cmd.exe as the Windows default. Native Windows execution is unavailable on this host. The fix will reuse the existing release gate and exercise launcher arguments, depth and status without running the gate locally."
   "2026-11-30T22:13:48.919Z",codex-agent,"The launcher scopes quick depth to its own process tree, calls the existing release:check through npm or Bun with an argv array, and inherits stdout, stderr and the numeric exit status. Windows CI runs the same four entry-point probes against a stand-in gate. The release-duration link now uses npm run release:check:quick with its existing 10800-second timeout. Coverage and packed-install diagnostic links are tracked separately in GitHub issue #151."
@@ -33,7 +33,7 @@ github_closed_at: "2026-11-30T23:16:24Z"
 github_created_at: "2026-11-29T14:37:29Z"
 github_link_only: false
 github_number: 146
-github_release: v2026.11.29
+github_release: v2026.12.14
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-30T23:16:24Z"

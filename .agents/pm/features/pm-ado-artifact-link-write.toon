@@ -2,18 +2,26 @@ id: pm-ado-artifact-link-write
 title: Plan and attach Azure PR and build references at a checked revision
 description: "Agents can inspect Azure delivery evidence, but must open Azure manually to attach a pull request or build to an imported work item. Add a read-only typed plan and an explicit, revision-checked apply command and SDK surface for append-only attachments."
 type: Feature
-status: in_progress
+status: closed
 priority: 3
 tags: []
 created_at: "2026-11-18T15:01:21.928Z"
-updated_at: "2026-12-24T07:31:31.806Z"
+updated_at: "2026-12-24T07:32:47.226Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T07:32:47.215Z"
+completed_at: "2026-12-24T07:32:47.215Z"
 author: codex-sol
+estimated_minutes: 60
 acceptance_criteria: "Plan one scoped work item in a single read and report its observed revision, digest and add or present action for up to 20 typed references.; Apply checks selection, scope and plan integrity and sends one revision-tested PATCH with only missing ArtifactLink append operations.; Conflicts require a fresh plan. Ambiguous writes get one read and no second PATCH. Reapplying a satisfied plan returns present.; Document the CLI and SDK with token scope, safe retry steps and no artifact existence checks. Verify all kinds and invariants with isolated in-process tests, a plain tracker command flow and mutation checks.; Compare GUIDs and digests by value, reject free URLs, enforce the request and response bounds, and keep global output and dry-run behavior compatible with the host"
 parent: pm-ado-artifact-evidence
-comments[3]{created_at,author,text}:
+resolution: "Typed references, a digest-bound plan and one revision-checked append"
+expected_result: "Intended links are attached, unrelated relations stay, conflicts and unknown outcomes are typed"
+actual_result: Fixture tests and 33 break-it checks confirm it; not yet run against a real Azure organization
+comments[4]{created_at,author,text}:
   "2026-12-24T07:13:03.340Z",codex-sol,"Started implementation. Reuse scoped selection, plan digests, safe refusal receipts and the Azure client. Verify replay from observed relations. The PM item is not changed by planning or applying a link."
   "2026-12-24T07:20:33.221Z",codex-sol,"The in-process SDK and real parser flows passed using only the synthetic Azure transport. The write asserts the planned Azure revision, appends the missing relations, and uses one read-back when the outcome is uncertain. Selection reuses the resolution revision floor and unique Azure identity check. The plan and apply leave PM history untouched."
   "2026-12-24T07:31:30.920Z",codex-sol,"Verification complete in the package worktree. The linked test passed all 8 cases with no live Azure traffic. The public declaration snapshot and all seven fast gates passed. Changed source coverage measured 303 lines, 188 branches, 36 functions, and 178 Istanbul statements, all covered. All 33 deliberately broken safeguards failed their selected tests and were restored. The changelog gate passed with an unrelated warning tracked in pm-ado-changelog-redundant-override. The full suite remains a CI check."
+  "2026-12-24T07:32:44.520Z",claude-orchestrator,"Orchestrator review: one codec for reading and writing, one PATCH with the revision test first, no resend after an unknown outcome. Azure answers were checked only against the fixture server; a run against a real organization needs the owner's token and is still open."
 files[8]{path,scope}:
   artifacts.ts,project
   index.ts,project
@@ -28,4 +36,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   docs/typed-relations.md,project
   README.md,project
+close_reason: "Added ado link-plan and ado link-apply: attach pull requests and builds to an Azure work item at the reviewed revision"
 body: ""

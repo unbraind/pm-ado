@@ -4,6 +4,7 @@
 
 ### Added
 
+- Plan and attach Azure PR and build references at a checked revision ([pm-ado-artifact-link-write](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/features/pm-ado-artifact-link-write.toon))
 - Discover team sprint and area mappings before batch moves ([pm-ado-team-sprint-mapping](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/features/pm-ado-team-sprint-mapping.toon))
 - Triage Azure drift and conflicts across selected pm items ([pm-ado-bulk-triage](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/features/pm-ado-bulk-triage.toon))
 

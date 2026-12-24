@@ -153,14 +153,21 @@ export function resolutionDigest(value: unknown): string {
       ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a < b ? -1 : 1)) : entry)).digest("hex");
 }
 
+/** Name the organization behind either Azure host form, ignoring case; undefined when the stored value names none. */
+function azureOrganization(value: unknown): string | undefined {
+  const url = normalizeScopeValue(String(value ?? ""), true).toLowerCase();
+  if (!URL.canParse(url)) return undefined;
+  return url.replace(/^https:\/\/([^./]+)\.visualstudio\.com(?:\/defaultcollection)?$/u, "https://dev.azure.com/$1");
+}
+
 /**
  * One Azure work item cannot be selected through two local identities. Work item IDs are unique per organization,
  * so a row stored for another organization is a different work item; a row without one stays ambiguous.
  */
 export function hasUniqueAzureLink(items: readonly Sdk.ItemMetadata[], item: Sdk.ItemMetadata): boolean {
-  const organization = (row: Sdk.ItemMetadata) => normalizeScopeValue(String(row.ado_org_url), true);
+  const organization = azureOrganization(item.ado_org_url);
   return items.filter((row) => row.ado_id === item.ado_id &&
-    (row.ado_org_url === undefined || organization(row) === organization(item))).length === 1;
+    [undefined, organization].includes(azureOrganization(row.ado_org_url))).length === 1;
 }
 
 /** Both the imported revision and any audited per-field agreements witness a minimum Azure revision. */

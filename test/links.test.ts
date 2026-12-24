@@ -11,7 +11,7 @@ import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { AdoClient, AdoResolutionService, LinkRefusal, applyArtifactLinks, observeArtifactPlan, planArtifactLinks,
   type AdoRelation, type AdoTransport, type ArtifactLink, type JsonPatchOperation, type LinkPlan, type LinkReceipt } from "../index.ts";
 import { runLinkCommand } from "../links.ts";
-import { runResolutionCommand } from "../resolution.ts";
+import { hasUniqueAzureLink, runResolutionCommand } from "../resolution.ts";
 import { authoritativeDigest } from "./helpers/authoritative-digest.ts";
 import { applyFixtureRelation } from "./helpers/relation-fixture.ts";
 import { fixtureNodeOnlyBin, fixtureTracker, installFixtureExtension, packageRoot } from "./helpers/package-runtime.ts";
@@ -254,6 +254,14 @@ test("links bind current local identity, organization, project and witnessed rev
   assert.equal((await resolution.plan(f.id)).remote.revision, 7);
   const unknown = await f.pm.create({ title: "Unknown organization", type: "Task", field: ["ado_id=1", "ado_project=Example"] });
   await refuses(f.plan(), "scope");
+  const local = { ado_id: 1, ado_org_url: org } as unknown as sdk.ItemMetadata;
+  for (const [stored, unique] of [[undefined, false], [null, false], [" ", false], ["example", false],
+    ["https://DEV.azure.com/Example/", false], ["https://example.visualstudio.com", false],
+    ["https://Example.visualstudio.com/DefaultCollection/", false], ["https://dev.azure.com/other", true],
+    ["https://other.visualstudio.com", true]] as const) {
+    const row = { ado_id: 1, ado_org_url: stored } as unknown as sdk.ItemMetadata;
+    assert.equal(hasUniqueAzureLink([local, row], local), unique, String(stored));
+  }
   await f.pm.update(unknown.item.id, { unset: ["ado_id"] });
   const duplicate = await f.pm.create({ title: "Foreign duplicate", type: "Task", field: [...f.fields.slice(0, 2), "ado_project=Foreign"] });
   assert.equal(duplicate.item.ado_id, 1);

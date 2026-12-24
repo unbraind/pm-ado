@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#151","github_author:unbraind"
 created_at: "2026-11-30T22:09:02Z"
-updated_at: "2026-12-12T15:38:21.398Z"
+updated_at: "2026-12-24T07:34:58.999Z"
 closed_at: "2026-12-08T12:24:16Z"
 completed_at: "2026-12-08T12:24:16Z"
 author: pm-github
-release: v2026.12.08
+release: v2026.12.14
 comments[6]{created_at,author,text}:
   "2026-12-08T10:32:04.859Z",codex-sol,"Plan: audit executable links across the complete tracker, use the pinned host metadata where supported, and add a focused default-shell regression to the existing Windows job. Preserve command selections, timeout boundaries, and original history."
   "2026-12-08T10:36:49.451Z",codex-sol,"Class audit: eight live links on five items used POSIX shell commands. Stored metadata carries quick depth and clears NODE_OPTIONS for coverage. The Node watchdog retains the packed 1200-second test phase inside the 1260-second PM limit and the toolchain link’s 900-second deadline with its Unix grace. Historical release links retain isolated Git and home settings through the same launcher; Linux-specific CPU pinning is no longer part of those commands."
@@ -37,7 +37,7 @@ github_closed_at: "2026-12-08T12:24:16Z"
 github_created_at: "2026-11-30T22:09:02Z"
 github_link_only: false
 github_number: 151
-github_release: v2026.12.08
+github_release: v2026.12.14
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-08T12:24:16Z"

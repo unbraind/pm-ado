@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#184","github_author:unbraind"
 created_at: "2026-12-14T20:29:34Z"
-updated_at: "2026-12-19T06:42:07.639Z"
+updated_at: "2026-12-24T07:34:59.478Z"
 closed_at: "2026-12-15T01:16:25Z"
 completed_at: "2026-12-15T01:16:25Z"
 author: pm-github
-release: v2026.12.14
+release: v2026.12.19
 repro_steps: "Run CI Deep on GitHub-hosted runners: coverage-gate runs the whole suite twice (V8, then Istanbul), and the two seeded sync models take about 30 minutes per pass, so three of four jobs hit the 120-minute limit."
 resolution: "Merged in #186 (129bbb5): each seeded sync model now runs once in its own V8 worker and Istanbul covers the remaining tests, so the models no longer run twice. Thresholds and sequence counts are unchanged."
 expected_result: "All four CI Deep matrix jobs (Node 22 and 26, npm and Bun) finish inside the 120-minute job limit on GitHub-hosted runners, with coverage thresholds and the 500/512 seeded sequence counts unchanged."
@@ -42,7 +42,7 @@ github_closed_at: "2026-12-15T01:16:25Z"
 github_created_at: "2026-12-14T20:29:34Z"
 github_link_only: false
 github_number: 184
-github_release: v2026.12.14
+github_release: v2026.12.19
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-15T01:16:25Z"

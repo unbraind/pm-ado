@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-ado#137"
 created_at: "2026-11-25T20:33:34.979Z"
-updated_at: "2026-12-12T15:38:22.685Z"
+updated_at: "2026-12-24T07:34:58.639Z"
 closed_at: "2026-11-25T22:30:45Z"
 completed_at: "2026-11-25T22:30:45Z"
 author: codex-agent
@@ -38,7 +38,7 @@ github_closed_at: "2026-11-25T22:30:45Z"
 github_created_at: "2026-11-25T20:29:06Z"
 github_link_only: false
 github_number: 137
-github_release: v2026.11.26
+github_release: v2026.12.14
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-25T22:30:45Z"

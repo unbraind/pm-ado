@@ -106,6 +106,17 @@ function readPatchWitnesses(item) {
 function canSettlePatch(intent, remote, witnesses) {
     return intent.remote === remote && hasPatchOutcome(intent) && allWrittenKeysWitnessed(intent, witnesses);
 }
+/** Unreadable field evidence cannot rule a recorded PATCH out, and must not fail the report for other items. */
+function maySettlePatch(intent, item) {
+    let witnesses;
+    try {
+        witnesses = readPatchWitnesses(item);
+    }
+    catch {
+        return true;
+    }
+    return canSettlePatch(intent, intent.remote, witnesses);
+}
 /** Inspect scoped active intents without leases, chmod, remote proof reads or settlement. */
 export async function inspectSyncOutbox(pmRoot, config, items, remotes) {
     const directory = journalPath(pmRoot);
@@ -139,8 +150,7 @@ export async function inspectSyncOutbox(pmRoot, config, items, remotes) {
         else {
             if (!matchesAdvancedPatch(intent, item, remotes.get(intent.remote)) || !hasPatchOutcome(intent))
                 continue;
-            const witnesses = readPatchWitnesses(item);
-            if (!canRecoverPatch(intent, item) && !canSettlePatch(intent, intent.remote, witnesses))
+            if (!canRecoverPatch(intent, item) && !maySettlePatch(intent, item))
                 continue;
         }
         pending.set(item.id, [...(pending.get(item.id) ?? []), resolutionDigest(intent)]);

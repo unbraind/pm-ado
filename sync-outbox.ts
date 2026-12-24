@@ -187,6 +187,14 @@ function canSettlePatch(intent: Intent, remote: number, witnesses: ReadonlyMap<s
   return intent.remote === remote && hasPatchOutcome(intent) && allWrittenKeysWitnessed(intent, witnesses);
 }
 
+/** Unreadable field evidence cannot rule a recorded PATCH out, and must not fail the report for other items. */
+function maySettlePatch(intent: Intent, item: ItemMetadata): boolean {
+  let witnesses: ReadonlyMap<string, number>;
+  try { witnesses = readPatchWitnesses(item); }
+  catch { return true; }
+  return canSettlePatch(intent, intent.remote, witnesses);
+}
+
 /** Inspect scoped active intents without leases, chmod, remote proof reads or settlement. */
 export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[],
   remotes: ReadonlyMap<number, AdoWorkItem>) {
@@ -210,8 +218,7 @@ export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items
       if (!needsCreationRecovery(item)) continue;
     } else {
       if (!matchesAdvancedPatch(intent, item, remotes.get(intent.remote)) || !hasPatchOutcome(intent)) continue;
-      const witnesses = readPatchWitnesses(item);
-      if (!canRecoverPatch(intent, item) && !canSettlePatch(intent, intent.remote, witnesses)) continue;
+      if (!canRecoverPatch(intent, item) && !maySettlePatch(intent, item)) continue;
     }
     pending.set(item.id, [...(pending.get(item.id) ?? []), resolutionDigest(intent)]);
   }

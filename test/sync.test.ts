@@ -5757,6 +5757,17 @@ test("triage review 7 emitted commands use shell maps independently of the SDK",
   assert.match(types, /shell's ADO_STATUS_MAP and\s+\* ADO_EXPORT_STATE_MAP to the same overrides/u);
 });
 
+test("triage keeps one damaged item with a recorded PATCH from failing the whole report", async (t) => {
+  const f = await fixture(t, [triageRemote(1, {}, 3), triageRemote(2)]);
+  const damaged = await triageItem(f, 1, { ado_rev: 2 });
+  await triageItem(f, 2);
+  legacyBatchIntent(f, damaged, f.items.get(1)!, 1, "observed");
+  await f.setFields(damaged.id, { ado_sync_base: "not JSON" });
+  const report = await triageSdk(f, { includeAgreement: true });
+  assert.deepEqual(report.rows.map((row) => [row.ado_id, row.class]), [[1, "unfinished_intent"], [2, "agreement"]]);
+  assert.match(report.rows[0]!.next_action!, / get /u);
+});
+
 test("triage review 1 uses the sync PATCH state, revision and witness gates", async (t) => {
   const cases: { state: OutboxState; acknowledged: number; remote: number; witnessed?: boolean; patchTarget?: number; unfinished: boolean }[] = [
     { state: "prepared", acknowledged: 1, remote: 2, unfinished: false },

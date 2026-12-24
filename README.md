@@ -317,7 +317,6 @@ and write preconditions when planning a change. If a local status to push has
 no Azure mapping, `missing_export_state_map` points to local inspection and a
 remedy naming `ADO_EXPORT_STATE_MAP`. Conflicting status aliases exit 2.
 
-
 Triage counts active PATCH records only when the current linked revision and
 field witnesses make them eligible for sync recovery or archival. A create
 record stays relevant until its local link, base and revision have been

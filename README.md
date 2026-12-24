@@ -292,7 +292,7 @@ with pm CLI 2026.12.15.
 | `invalid_identity` | The sync identity index found a duplicate, invalid Azure ID or foreign scope. |
 | `unfinished_intent` | A local sync or resolution marker or a scoped active outbox record remains. |
 | `conflict` | Sync refuses a difference on a witnessed field, including a remote relation removal its additive import cannot apply. |
-| `unavailable` | Azure did not return the ID. The work item may be deleted, moved, or hidden from the current token. |
+| `unavailable` | Azure did not return the ID (`not_returned_by_azure`). The work item may be deleted, moved, or hidden from the current token. |
 | `incomplete` | The revision predates a local witness, required Azure fields are absent, field evidence is unusable, or a relation could not be mapped. |
 | `no_base` | The shared agreement base lacks at least one mapped field. |
 | `both_changed` | The remaining differences include fields to pull and fields to push. |
@@ -339,7 +339,7 @@ three items needing attention:
 | --- | ---: | ---: | ---: |
 | `refresh-plan`, `sync --dry-run`, and `resolve-plan` for the one conflict | 3 command outputs | 40,641 | 6 |
 | `triage` | 1 | 2,127 | 2 |
-| `triage --include-agreement` | 11 | 88,380 | 22 |
+| `triage --include-agreement` | 11 | 85,968 | 22 |
 
 The full view used more bytes and reads than the three-command route. The
 default view finished on its first page and counted 201 agreements in its totals.

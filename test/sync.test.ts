@@ -5258,7 +5258,7 @@ test("triage partitions all evidence classes, including partial bases, unsafe re
   for (const row of report.rows) {
     if (row.class === "agreement") {
       assert.equal(row.next_action, null);
-      assert.match(row.evidence, /No action needed/u);
+      assert.equal(row.evidence, "equal_mapped_fields");
     }
     else assert.match(row.next_action!, / (?:get|ado (?:resolve-plan|sync)) /u);
   }
@@ -5323,7 +5323,7 @@ test("triage matches JSON and TOON, native command contracts and the emitted com
   }
   assert.equal((actions.get("conflict") as { plan: ResolutionPlan }).plan.fields.find((field) => field.field === "title")?.conflict, true);
   assert.deepEqual((actions.get("azure_changed") as SyncCommandResult).plans.map((plan) => [plan.pm_id, plan.import_fields]), [[two.id, ["title"]]]);
-  assert.match(report.rows.find((row) => row.class === "unavailable")!.evidence, /deleted, moved, or hidden from this token/u);
+  assert.equal(report.rows.find((row) => row.class === "unavailable")!.evidence, "not_returned_by_azure");
   const local = (actions.get("unavailable") as { item?: runtimeSdk.ItemMetadata }).item;
   assert.ok(local, "the emitted command must show the stored Azure coordinates");
   assert.deepEqual([local.id, local.ado_url, local.ado_rev], [four.id, storedUrl, 1]);
@@ -5433,7 +5433,7 @@ test("triage observes active intents without leases, chmod or per-item proof rea
   const report = await triageSdk(f, { includeAgreement: true }, { ...runtimeSdk, acquireLockLease });
   assert.equal(acquireLockLease.mock.callCount(), 0);
   assert.deepEqual(report.rows.map((row) => [row.pm_id, row.class, row.evidence]), [
-    [one.id, "unfinished_intent", "active_outbox"], [two.id, "agreement", "Fields agree. No action needed."],
+    [one.id, "unfinished_intent", "active_outbox"], [two.id, "agreement", "equal_mapped_fields"],
   ]);
   assert.equal(statSync(directory).mode, mode);
   assert.deepEqual(authoritativeDigest(f.pmRoot), before);

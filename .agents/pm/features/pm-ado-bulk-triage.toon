@@ -2,15 +2,20 @@ id: pm-ado-bulk-triage
 title: Triage Azure drift and conflicts across selected pm items
 description: ""
 type: Feature
-status: in_progress
+status: closed
 priority: 3
 tags: []
 created_at: "2026-11-18T15:01:20.468Z"
-updated_at: "2026-12-24T01:56:22.709Z"
+updated_at: "2026-12-24T02:00:38.531Z"
+closed_at: "2026-12-24T02:00:38.520Z"
+completed_at: "2026-12-24T02:00:38.520Z"
 author: codex-sol
 acceptance_criteria: "Produce a bounded read-only summary that joins stable identities, sparse refresh and conflict decisions with explicit next actions."
 parent: pm-ado-g4v1
-comments[8]{created_at,author,text}:
+resolution: "Triage shares identity, history and direction decisions with sync, counts items in agreement without rows and pages with an SDK cursor bound to the view and evidence."
+expected_result: An agent sees which linked items need work in one bounded read-only call.
+actual_result: "On 204 linked items the default view needs 2,127 bytes and 2 Azure reads instead of 40,641 bytes and 6 reads; the optional full view needs 85,968 bytes and 22 reads."
+comments[9]{created_at,author,text}:
   "2026-12-24T00:25:07.368Z",codex-sol,"Use one expanded batch pass with the sync field, graph and history decisions. Report pending effects and incomplete evidence before agreement, and bind SDK continuations to fresh evidence from both sides."
   "2026-12-24T00:41:32.524Z",codex-sol,"The loopback fixture measured 40,641 JSON stdout bytes and six reads for refresh, sync preview and the one conflict plan; triage returned 9,776 bytes and two reads for the first page with complete totals for 204 linked items. Executed the emitted scalar plan, scoped sync preview and local inspection in a no-git tracker."
   "2026-12-24T00:49:13.534Z",codex-sol,"The nine linked triage cases pass and focused V8 reports 100% lines, branches and functions in triage.ts. Each case failed its own assertion after temporarily breaking its class, scoped command, batching, outbox evidence, project check, output budget, state alias, graph evidence or create-settlement behavior. Restored source and rebuilt before rerunning."
@@ -19,6 +24,7 @@ comments[8]{created_at,author,text}:
   "2026-12-24T01:47:03.916Z",codex-sol,"Review follow-up: omit agreement from the default view, surface local Azure provenance when the remote ID is unavailable, and measure complete default and full-view reads through their final pages."
   "2026-12-24T01:53:00.516Z",codex-sol,"Complete local-contract JSON measurement for 204 linked items through the last page: refresh-plan, sync dry-run and one resolve-plan returned 40,641 bytes over 6 Azure reads. Default triage returned 2,127 bytes over 2 reads in 1 page and counted 201 agreements. Triage with include-agreement returned 88,380 bytes over 22 reads in 11 pages, exceeding the three-command route on both measures. Each page reread the same 204 items."
   "2026-12-24T01:56:21.909Z",codex-sol,"The review changes passed all ten linked triage tests and focused V8 measured 100% lines, branches and functions in triage.ts. Three break-it probes exposed visible agreement rows in the default view, a looping unavailable action, and a benchmark stopped after one page. The no-git CLI ran the replacement action and received the stored Azure URL and revision. Contract, documentation, public API and health checks passed, as did typecheck, build, test build, lint, docstring and duplication."
+  "2026-12-24T02:00:37.262Z",claude-orchestrator,"Orchestrator review: evidence values are stable codes throughout (equal_mapped_fields, not_returned_by_azure); the full view now needs 85,968 bytes on the 204-item fixture, the default view stays at 2,127. Independent test with the packed package, a separate loopback server and items created by a real import: every direction equals the sync plan, no emitted action leads back to triage, tracker bytes unchanged, zero Azure writes, stale cursor exit 4, server failure exit 3 without scope or token in the output."
 files[6]{path,scope}:
   index.ts,project
   sync-outbox.ts,project
@@ -30,4 +36,5 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   "node --test --test-concurrency=2 --test-name-pattern=\"^triage \" test/sync.test.ts",project,180,codex-sol,"2026-12-24T00:41:36.130Z",local_mutation,feat/triage-report
 docs[1]{path,scope}:
   README.md,project
+close_reason: "Added pm ado triage and observeTriage: a read-only overview that lists only linked work items needing attention, with one executable next step each"
 body: ""

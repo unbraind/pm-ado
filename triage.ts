@@ -122,7 +122,7 @@ function classify(base: ReadonlySet<string>, directions: ReadonlyMap<string, str
   if (pulls && pushes) return { class: "both_changed", evidence: "pull_and_push" };
   if (pushes) return { class: "pm_changed", evidence: "push_only" };
   if (pulls) return { class: "azure_changed", evidence: "pull_only" };
-  return { class: "agreement", evidence: "Fields agree. No action needed." };
+  return { class: "agreement", evidence: "equal_mapped_fields" };
 }
 
 const driftClasses: ReadonlySet<TriageClass> = new Set(["both_changed", "pm_changed", "azure_changed", "no_base"]);
@@ -265,7 +265,7 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
         if (known.size) row.base_rev = coordinate(item.ado_rev);
         row.base_revisions = Object.fromEntries(Object.entries(readBaseRevisions(base)).filter(([field, rev]) => known.has(field) && rev !== row.base_rev));
         if (blocked) evidence = blocked;
-        else if (remote === undefined) evidence = { class: "unavailable", evidence: "Azure did not return this ID. It may be deleted, moved, or hidden from this token." };
+        else if (remote === undefined) evidence = { class: "unavailable", evidence: "not_returned_by_azure" };
         else if (typeof remote.fields["System.Title"] !== "string" || typeof remote.fields["System.State"] !== "string") {
           evidence = { class: "incomplete", evidence: "missing_mapped_fields" };
         } else {

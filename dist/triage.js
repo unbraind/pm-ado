@@ -63,7 +63,7 @@ function classify(base, directions, unmapped) {
         return { class: "pm_changed", evidence: "push_only" };
     if (pulls)
         return { class: "azure_changed", evidence: "pull_only" };
-    return { class: "agreement", evidence: "Fields agree. No action needed." };
+    return { class: "agreement", evidence: "equal_mapped_fields" };
 }
 const driftClasses = new Set(["both_changed", "pm_changed", "azure_changed", "no_base"]);
 /** Select one executable, read-only diagnostic at the reported identity. */
@@ -210,7 +210,7 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
                 if (blocked)
                     evidence = blocked;
                 else if (remote === undefined)
-                    evidence = { class: "unavailable", evidence: "Azure did not return this ID. It may be deleted, moved, or hidden from this token." };
+                    evidence = { class: "unavailable", evidence: "not_returned_by_azure" };
                 else if (typeof remote.fields["System.Title"] !== "string" || typeof remote.fields["System.State"] !== "string") {
                     evidence = { class: "incomplete", evidence: "missing_mapped_fields" };
                 }

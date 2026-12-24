@@ -61,6 +61,19 @@ export function resolutionDigest(value) {
     return createHash("sha256").update(JSON.stringify(value, (_key, entry) => typeof entry === "object" && entry !== null && !Array.isArray(entry)
         ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a < b ? -1 : 1)) : entry)).digest("hex");
 }
+/** One Azure work item cannot be selected through two local identities. */
+export function hasUniqueAzureLink(items, item) {
+    return items.filter((row) => row.ado_id === item.ado_id).length === 1;
+}
+/** Both the imported revision and any audited per-field agreements witness a minimum Azure revision. */
+export function witnessedAzureRevision(item) {
+    const base = readBase(item, { ...localValues(item, false), relations: [] }, false); // Revision-only inspection preserves legacy validation and injected SDK ownership.
+    return Math.max(Number(item.ado_rev ?? 0), 0, ...Object.values(readBaseRevisions(base)));
+}
+/** Preserve a typed refusal in the host's structured JSON and TOON outputs. */
+export function resolutionFailureReceipt(refusal) {
+    return { ok: false, code: refusal.code, remedy: refusal.remedy, exit_code: refusal.exitCode };
+}
 /** Load resolution primitives from package imports or caller-supplied anchors, never inferred launcher paths. */
 export function loadResolutionSdk(anchors = [import.meta.url]) {
     for (const anchor of anchors) {
@@ -136,8 +149,7 @@ export class AdoResolutionService {
             !Number.isSafeInteger(remote.rev) || remote.rev < 1) {
             throw new ResolutionRefusal("scope", "Use the original organization, project and linked identities; import first if provenance is missing.");
         }
-        const base = readBase(item, { ...localValues(item, false), relations: [] }, false); // Revision-only inspection preserves legacy validation and injected SDK ownership.
-        if (remote.rev < Math.max(Number(item.ado_rev ?? 0), 0, ...Object.values(readBaseRevisions(base))))
+        if (remote.rev < witnessedAzureRevision(item))
             throw new ResolutionRefusal("stale_remote", "Azure returned an older revision than witnessed agreement; re-read the current work item.");
     }
     /** Require one hydrated REST work item rather than accepting an omitted batch row. */
@@ -160,7 +172,7 @@ export class AdoResolutionService {
             let inspectedHead;
             const document = await this.document(id, async (canonicalId) => { inspectedHead = await nativeHead(this.sdk, this.pmRoot, canonicalId); });
             const item = document.metadata;
-            if (items.filter((row) => row.ado_id === item.ado_id).length !== 1 || !Number.isSafeInteger(item.ado_id) || Number(item.ado_id) < 1) {
+            if (!hasUniqueAzureLink(items, item) || !Number.isSafeInteger(item.ado_id) || Number(item.ado_id) < 1) {
                 throw new ResolutionRefusal("scope", "Import and establish one unique local link for this Azure work item before planning.");
             }
             const remote = await this.remote(Number(item.ado_id));
@@ -463,7 +475,7 @@ export async function runResolutionCommand(ctx, mode) {
     }
     catch (error) {
         const refusal = ResolutionRefusal.from(error);
-        return { ok: false, code: refusal.code, remedy: refusal.remedy, exit_code: refusal.exitCode };
+        return resolutionFailureReceipt(refusal);
     }
 }
 //# sourceMappingURL=resolution.js.map

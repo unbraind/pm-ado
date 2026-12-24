@@ -1,11 +1,11 @@
 import { AdoClient, AdoHttpError, EXIT_CODE, readConfig } from "./index.js";
 import { MOVE_LIMITS } from "./moves.js";
 import { classificationPath, isAdoOrganizationUrl, normalizeScopeValue, projectKey } from "./normalization.js";
-import { previewTransport } from "./preview-transport.js";
+import { PREVIEW_RESPONSE_BYTES, previewTransport } from "./preview-transport.js";
 import { loadResolutionSdk } from "./resolution.js";
 import { indexSyncIdentities } from "./sync.js";
 /** Bounds for each Azure list/body and each sample of local IDs. */
-export const SPRINT_LIMITS = { rows: 1_000, responseBytes: 1_048_576, ids: 50 };
+export const SPRINT_LIMITS = { rows: 1_000, responseBytes: PREVIEW_RESPONSE_BYTES, ids: 50 };
 const remedies = {
     configuration: "Supply an initialized tracker, an explicit project and team name, ADO_ORG_URL and a Work Items read token.",
     permission_denied: "Use a token with Work Items read (vso.work) and grant its identity visibility of this project and team.",

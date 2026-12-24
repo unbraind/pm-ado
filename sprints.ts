@@ -4,12 +4,12 @@ import type { CommandHandlerContext, FlagDefinition } from "@unbrained/pm-cli/sd
 import { AdoClient, AdoHttpError, EXIT_CODE, readConfig, type AdoConfig, type AdoTransport } from "./index.ts";
 import { MOVE_LIMITS } from "./moves.ts";
 import { classificationPath, isAdoOrganizationUrl, normalizeScopeValue, projectKey } from "./normalization.ts";
-import { previewTransport } from "./preview-transport.ts";
+import { PREVIEW_RESPONSE_BYTES, previewTransport } from "./preview-transport.ts";
 import { loadResolutionSdk } from "./resolution.ts";
 import { indexSyncIdentities } from "./sync.ts";
 
 /** Bounds for each Azure list/body and each sample of local IDs. */
-export const SPRINT_LIMITS = { rows: 1_000, responseBytes: 1_048_576, ids: 50 } as const;
+export const SPRINT_LIMITS = { rows: 1_000, responseBytes: PREVIEW_RESPONSE_BYTES, ids: 50 } as const;
 
 /** Selection, rendering and clock inputs for a team observation. */
 export interface SprintOptions {

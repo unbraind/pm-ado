@@ -1,0 +1,16 @@
+id: pm-ado-changelog-redundant-override
+title: Remove the redundant 2026.11.29 published changelog override
+description: "The changelog check reports that the newest published 2026.11.29 section equals v2026.11.29. The gate passes, but the override in package.json still emits a warning."
+type: Chore
+status: open
+priority: 3
+tags: []
+created_at: "2026-12-24T07:26:53.094Z"
+updated_at: "2026-12-24T07:26:53.094Z"
+author: codex-sol
+acceptance_criteria: "Confirm the current published section equals the original tag, remove the redundant override, and verify that the generated changelog is byte-identical with no override warning"
+files[1]{path,scope}:
+  package.json,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "npm run changelog:check",project,codex-sol,"2026-12-24T07:26:53.094Z",local_mutation,feat/artifact-link-write
+body: ""

@@ -5,6 +5,36 @@ export of typed work-item links through the package library. The CLI registers
 `ado validate`, `ado import`, `ado export` and `ado sync`; see
 [command reconciliation semantics](sync.md).
 
+## Artifact links
+
+`ado artifact-plan` inventories associations. `ado link-plan <pm-id> --refs
+<json>` emits a versioned `pm-ado/link/1` plan and `ado link-apply --artifact
+<file>` applies it. A plan binds the local and Azure work-item IDs, configured
+scope, observed revision, and distinct typed references with a digest. The
+SDK functions are `planArtifactLinks` and `applyArtifactLinks`.
+
+| Reference kind | Coordinates | Azure `attributes.name` |
+| --- | --- | --- |
+| `pull_request` | `project_id`, `repository_id`, `id` | Pull Request |
+| `build` | `id` | Build |
+| `found_in_build` | `id` | Found in build |
+| `integrated_in_build` | `id` | Integrated in build |
+
+Each addition has `rel: "ArtifactLink"`. Pull request URLs use
+`vstfs:///Git/PullRequestId/{projectId}%2F{repositoryId}%2F{number}` and build
+URLs use `vstfs:///Build/Build/{id}`. All numeric coordinates are positive
+32-bit integers. GUID matching ignores case, and the same build run can
+appear under different build kinds. Presence checks use all expanded
+relations, including links past the artifact inventory's display limit.
+
+The apply receipt uses `added` for confirmed additions and `present` for
+links found in a read. A dry run uses `add` for a proposed addition.
+`revision_conflict` exits 4 and `unknown_outcome` exits 3. No PM item or
+item history is changed. The [README example](../README.md#attach-pull-requests-and-builds-to-a-work-item)
+shows planning, dry run and apply.
+
+## Work item relations
+
 | ADO reference name | Local representation | Export direction |
 | --- | --- | --- |
 | `System.LinkTypes.Hierarchy-Reverse` | Source item's `parent` | Child to parent |

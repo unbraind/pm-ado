@@ -3569,6 +3569,23 @@ test("older remote revision snapshots refuse import, export and sync before any 
   await assert.rejects(resolver(f).plan((await row(f.pm)).id), { code: "stale_remote" });
 });
 
+test("a lowered item revision cannot hide the newer per-field agreement from an older Azure reply", async (t) => {
+  const { f, item } = await importedFixture(t);
+  const older = structuredClone(f.items.get(1)!);
+  advanceAzureFields(f, 1, { "System.Title": "Newer agreement" });
+  assert.equal((await f.command("import")).ok, true);
+  await f.setFields(item.id, { ado_rev: older.rev });
+  f.items.set(1, older);
+  const before = snapshot(f.pmRoot);
+  for (const mode of ["import", "export", "sync"]) {
+    const refused = await f.command(mode);
+    assert.equal(refused.code, "ADO_CONFLICT");
+    assert.match(refused.error!, /older revision than durable local recovery/u);
+    assert.deepEqual(snapshot(f.pmRoot), before);
+  }
+  assert.equal(f.items.get(1)!.rev, older.rev);
+});
+
 /** Independent projections for the two-sided, interruptible three-way reference model. */
 test("round-3 model: 512 two-sided sequences preserve edits and witness every base advance", async (t) => {
   const { f, rows } = await importedFixture(t, [1, 2, 3].map((id) => workItem(id, { "System.AssignedTo": "" })));

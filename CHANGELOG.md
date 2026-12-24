@@ -8,6 +8,10 @@
 - Discover team sprint and area mappings before batch moves ([pm-ado-team-sprint-mapping](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/features/pm-ado-team-sprint-mapping.toon))
 - Triage Azure drift and conflicts across selected pm items ([pm-ado-bulk-triage](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/features/pm-ado-bulk-triage.toon))
 
+### Fixed
+
+- Node 26 Deep release gates fail branch coverage in sync.ts after \#228 ([pm-ado-github-5532dc4b9a65-230](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-github-5532dc4b9a65-230.toon))
+
 ### Dependencies
 
 - Bump the dependencies group across 1 directory with 3 updates ([#220](https://github.com/unbraind/pm-ado/pull/220))

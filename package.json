@@ -23,6 +23,7 @@
     "docs/field-contracts.md",
     "docs/conflict-resolution.md",
     "docs/move-simulator.md",
+    "docs/team-sprints.md",
     "docs/sync-recovery.md",
     "docs/sparse-refresh.md"
   ],
@@ -126,6 +127,7 @@
       "docs/field-contracts.md",
       "docs/conflict-resolution.md",
       "docs/move-simulator.md",
+      "docs/team-sprints.md",
       "docs/sync-recovery.md",
       "docs/sparse-refresh.md"
     ],

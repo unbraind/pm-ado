@@ -100,7 +100,7 @@ being linked to a different local item. The same-organization URL check follows
 
 Under `pm ado`, the package registers `validate`, `import`, `export`, `sync`,
 `artifact-plan`, `refresh-plan`, `resolve-plan`, `resolve-apply`, `move-preview`,
-`triage` and `contract`. The sync commands use the host SDK for item mutations, expanded batch
+`sprints`, `triage` and `contract`. The sync commands use the host SDK for item mutations, expanded batch
 reads, revision-checked updates, typed relation adapters and a dedicated base
 snapshot for per-field three-way reconciliation. Conflicts have structured
 receipts and nonzero exits; dry-run previews perform no item or remote writes.
@@ -182,6 +182,12 @@ See the [SDK and CLI example](docs/field-contracts.md).
 
 ## Preview area and iteration moves
 
+`pm ado sprints --project Example --team "Platform Team" --json` shows team
+iterations and areas alongside open-item counts based on paths from the last
+sync. When a current sprint and leftovers exist, it supplies a POSIX
+`move-preview` command. [Team sprint report and SDK usage](docs/team-sprints.md)
+describe filtering, limits and remedies.
+
 `pm ado move-preview --project Example --items example-a,example-b --iteration-path 'Example\Release' --json`
 validates an explicit linked backlog through the existing field contract and
 Azure revision-checked `validateOnly` requests. Rows report allowed/refused
@@ -202,7 +208,7 @@ removing it produces an explicit dependency refusal; read-only refresh still wor
 
 `ado validate`, `ado contract`, `ado import`, `ado export`, `ado sync`,
 `ado move-preview`, `ado resolve-plan`, `ado resolve-apply`, `ado refresh-plan`,
-`ado artifact-plan` and `ado triage` work in plain trackers without git. Network operations
+`ado artifact-plan`, `ado sprints` and `ado triage` work in plain trackers without git. Network operations
 still need Azure configuration. Contract discovery requires an explicit project.
 Release, changelog and GitHub workflows need a git checkout.
 

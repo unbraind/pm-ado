@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
 import type { ItemMetadata, SchemaListResult } from "@unbrained/pm-cli/sdk";
 import { CommandError, EXIT_CODE, RELATION_MAP, STATE_MAP, stripTrailingSlashes, type AdoConfig, type AdoTransport } from "./index.ts";
-import { normalizeTitleValue, normalizeStatusValue, normalizeStateMaps, normalizeScopeValue, normalizeDiscoveryFieldValues, type DiscoveryNormalization, type ValueNormalization } from "./normalization.ts";
+import { isAdoOrganizationUrl, normalizeTitleValue, normalizeStatusValue, normalizeStateMaps, normalizeScopeValue, normalizeDiscoveryFieldValues, type DiscoveryNormalization, type ValueNormalization } from "./normalization.ts";
 import { ADO_FIELD_MAP, IMPORT_STATE_MAP, azureFields, localValues, stateMap } from "./sync.ts";
 
 /** Stable refusal vocabulary for SDK callers and host-rendered CLI results. */
@@ -189,7 +189,7 @@ export async function discoverProjectContract(config: AdoConfig, request: AdoTra
   let org: URL;
   try { org = new URL(config.orgUrl); }
   catch { throw new ContractRefusal("configuration", "Set ADO_ORG_URL to an absolute HTTPS organization URL.", EXIT_CODE.usage); }
-  if ((org.protocol !== "https:" && !(org.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(org.hostname))) || org.username || org.password || org.search || org.hash ||
+  if (!isAdoOrganizationUrl(org) ||
       !config.project.trim() || [".", ".."].includes(config.project) || !config.token.trim() ||
       (options.type !== undefined && (!options.type.trim() || [".", ".."].includes(options.type)))) {
     throw new ContractRefusal("configuration", "Select a nonempty project/type, a token with Work Items read, and a credential-free HTTPS organization URL.", EXIT_CODE.usage);

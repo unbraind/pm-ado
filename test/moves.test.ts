@@ -83,6 +83,22 @@ test("both allowed endpoints retain same-scope links; area-only and iteration-on
   assert.equal((await f.preview({ areaPath: undefined, type: "Task" })).rows[0]!.after!.area, "Example\\Old");
 });
 
+test("a target with another project spelling is checked and compared under Azure's spelling", async (t) => {
+  const f = await fixture(t);
+  const expected = await f.preview();
+  const respelled = await f.preview({ areaPath: "example\\New", iterationPath: "EXAMPLE\\Release" });
+  assert.equal(respelled.ok, true);
+  assert.deepEqual(respelled, expected);
+  assert.ok(f.calls.filter((call) => call.method === "PATCH").every((call) => !/example\\\\New|EXAMPLE/u.test(JSON.stringify(call.body))));
+});
+
+test("an item that now lives in another project never redirects the requested target", async (t) => {
+  const f = await fixture(t, [moveItem(1, { "System.TeamProject": "Other", "System.AreaPath": "Other\\Old", "System.IterationPath": "Other\\Sprint" })]);
+  const { rows: [row] } = await f.preview();
+  assert.equal(row!.code, "field_contract");
+  assert.deepEqual(row!.after, { area: "Example\\New", iteration: "Example\\Release" });
+});
+
 test("selection and destination errors refuse before the first request", async (t) => {
   const f = await fixture(t);
   for (const ids of [[], ["absent"], [...f.options.ids, ...f.options.ids], Array.from({ length: 51 }, (_, i) => String(i))]) await refuses(f.preview({ ids }), "selection");

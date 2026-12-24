@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TestContext } from "node:test";
+import { PmClient } from "@unbrained/pm-cli/sdk";
 
 /** Copy only compiled package code and certify missing SDK resolution before testing an opaque adapter. */
 export function isolatedPackage(t: TestContext, dist: string | URL): ReturnType<typeof createRequire> {
@@ -42,6 +43,16 @@ export function fixtureItemPath(pmRoot: string, id: string): string {
 export function fixtureDirectory(prefix: string): { root: string; cleanup: () => void } {
   const root = mkdtempSync(join(tmpdir(), prefix));
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+/** Initialize a genuine disposable tracker with the fixture identity. */
+export async function fixtureTracker(t: TestContext, prefix: string) {
+  const { root, cleanup } = fixtureDirectory(prefix);
+  t.after(cleanup);
+  const pmRoot = join(root, ".agents/pm");
+  const pm = new PmClient({ cwd: root, pmRoot, author: "fixture-agent" });
+  await pm.run("init", { prefix: "fixture" });
+  return { root, pmRoot, pm };
 }
 
 /** Keep the real Node binary on PATH while preventing git discovery in CLI fixtures. */

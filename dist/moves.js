@@ -1,5 +1,5 @@
 import { previewTransport } from "./preview-transport.js";
-import { sameScope, normalizeItemReference, normalizeScopeValue } from "./normalization.js";
+import { classificationPath, projectKey, sameScope, normalizeItemReference, normalizeScopeValue } from "./normalization.js";
 import { AdoClient, buildUpdatePatch, relationTargetId, stripTrailingSlashes } from "./index.js";
 import { ContractRefusal, discoverProjectContract } from "./contracts.js";
 /** Hard bounds: one type contract, two batch reads and at most fifty validations. */
@@ -69,7 +69,8 @@ export async function simulateMove(config, request, options, normalization) {
     try {
         config = { ...config, orgUrl: normalizeScopeValue(config.orgUrl, true), project: normalizeScopeValue(config.project) };
         const paths = [options.areaPath, options.iterationPath].filter((path) => path !== undefined);
-        if (paths.length === 0 || paths.some((path) => typeof path !== "string" || path.length > 1024 || path.split("\\")[0] !== config.project || path.split("\\").some((part) => !part.trim() || [".", ".."].includes(part))))
+        const project = projectKey(config.project);
+        if (paths.length === 0 || paths.some((path) => typeof path !== "string" || classificationPath(path) !== path || projectKey(path.split("\\")[0]) !== project))
             throw new MoveRefusal("configuration");
         const selectedIds = options.ids.map((id) => normalizeItemReference(id, normalization));
         if (selectedIds.length === 0 || selectedIds.length > MOVE_LIMITS.items || new Set(selectedIds).size !== selectedIds.length)
@@ -79,10 +80,10 @@ export async function simulateMove(config, request, options, normalization) {
             throw new MoveRefusal("selection");
         const local = selected;
         /** Compare the same normalized scope for the selected record and potential duplicate identities. */
-        const identityScope = (item) => ({ org: normalizeScopeValue(String(item.ado_org_url ?? ""), true), project: normalizeScopeValue(String(item.ado_project ?? "")) });
+        const identityScope = (item) => ({ org: normalizeScopeValue(String(item.ado_org_url ?? ""), true), project: projectKey(String(item.ado_project ?? "")) });
         if (local.some((item) => {
             const current = identityScope(item);
-            return !sameScope(item, config, "refuse") || options.items.filter((entry) => {
+            return !sameScope({ ...item, ado_project: current.project }, { ...config, project }, "refuse") || options.items.filter((entry) => {
                 if (entry.ado_id !== item.ado_id)
                     return false;
                 const candidate = identityScope(entry);
@@ -119,14 +120,15 @@ export async function simulateMove(config, request, options, normalization) {
         for (const item of local) {
             const current = remote.get(Number(item.ado_id));
             const before = current ? scope(current) : null;
-            const after = before ? { area: options.areaPath ?? before.area, iteration: options.iterationPath ?? before.iteration } : null;
+            const after = before ? { area: inProject(options.areaPath, before.area), iteration: inProject(options.iterationPath, before.iteration) } : null;
             let code = null;
             if (!current)
                 code = "not_found";
-            else if (current.fields["System.TeamProject"] !== config.project || current.fields["System.WorkItemType"] !== type || contract.types[0].disabled)
+            else if (typeof current.fields["System.TeamProject"] !== "string" || projectKey(current.fields["System.TeamProject"]) !== project ||
+                current.fields["System.WorkItemType"] !== type || contract.types[0].disabled)
                 code = "field_contract";
             else {
-                const fields = Object.fromEntries([["System.AreaPath", options.areaPath], ["System.IterationPath", options.iterationPath]].filter(([, value]) => value !== undefined));
+                const fields = Object.fromEntries([["System.AreaPath", options.areaPath && after.area], ["System.IterationPath", options.iterationPath && after.iteration]].filter(([, value]) => value !== undefined));
                 if (Object.entries(fields).some(([ref, value]) => {
                     const field = contract.types[0].fields.find((entry) => entry.ref === ref);
                     return !field || !field.writable || field.type !== "treePath" || field.allowed.length > 0 && !field.allowed.includes(value);
@@ -168,6 +170,13 @@ export async function simulateMove(config, request, options, normalization) {
             throw error;
         throw new MoveRefusal("remote_failure");
     }
+}
+/** Give a requested path the spelling Azure uses for the same project, or keep the current path. */
+function inProject(requested, current) {
+    if (requested === undefined)
+        return current;
+    const [root, ...rest] = requested.split("\\"), azureRoot = current.split("\\")[0];
+    return projectKey(root) === projectKey(azureRoot) ? [azureRoot, ...rest].join("\\") : requested;
 }
 /** Read the complete host snapshot and delegate rendering to the pm command runtime. */
 export async function runMoveCommand(ctx) {

@@ -115,7 +115,10 @@ export interface ResolutionIntent {
 export declare function resolutionScopeReference(config: AdoConfig, literal?: boolean): string;
 /** Hash recursively sorted JSON so artifact property order has no semantics. */
 export declare function resolutionDigest(value: unknown): string;
-/** One Azure work item cannot be selected through two local identities. */
+/**
+ * One Azure work item cannot be selected through two local identities. Work item IDs are unique per organization,
+ * so a row stored for another organization is a different work item; a row without one stays ambiguous.
+ */
 export declare function hasUniqueAzureLink(items: readonly Sdk.ItemMetadata[], item: Sdk.ItemMetadata): boolean;
 /** Both the imported revision and any audited per-field agreements witness a minimum Azure revision. */
 export declare function witnessedAzureRevision(item: Sdk.ItemMetadata): number;

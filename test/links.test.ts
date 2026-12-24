@@ -188,9 +188,11 @@ test("links refuse modified artifacts, URL injection, invalid coordinates and ex
   const withSameDigest = [altered, { ...plan, rev: 8 }, { ...plan, pm_id: "other" }, { ...plan, digest: marker }];
   const repeat = { ...plan, links: [...plan.links, ...plan.links] };
   const falseAction = { ...plan, links: [{ reference: build, action: "something else" }] };
+  const nested = JSON.parse(`${"[".repeat(5_000)}${"]".repeat(5_000)}`) as unknown;
   const patchInputs = [null, { ...plan, schema: "bad" }, { ...plan, pm_id: 1 }, { ...plan, ado_id: "1" },
     { ...plan, rev: 0 }, { ...plan, scope: 0 }, { ...plan, digest: 0 }, { ...plan, links: {} },
-    { ...plan, links: Array(21).fill(plan.links[0]) }, { ...plan, links: [null] }, repeat, falseAction, ...withSameDigest];
+    { ...plan, links: Array(21).fill(plan.links[0]) }, { ...plan, links: [null] }, repeat, falseAction, ...withSameDigest,
+    { ...plan, extra: nested }, { ...plan, links: [{ ...plan.links[0], extra: nested }] }];
   for (const input of patchInputs) await refuses(f.apply(input), "invalid_plan");
   for (const input of [null, [], Array(21).fill(build), [null], [{ ...build, id: "41" }], [{ ...build, id: 2147483648 }],
     [{ ...build, kind: ["build"] }], [{ ...build, kind: "other" }], [{ ...build, url: org }], [{ ...pull, url: org }],
@@ -211,7 +213,7 @@ test("links bind current local identity, organization, project and witnessed rev
     await refuses(applyArtifactLinks(f.pm, { ...f.config, ...changes }, f.request, plan), "scope");
   }
   await refuses(planArtifactLinks(f.pm, { ...f.config, orgUrl: "https://user:password@example.invalid" }, f.request, f.id, [build]), "configuration");
-  await refuses(planArtifactLinks(f.pm, { ...f.config, orgUrl: "not a URL" }, f.request, f.id, [build]), "read_failure");
+  await refuses(planArtifactLinks(f.pm, { ...f.config, orgUrl: "not a URL" }, f.request, f.id, [build]), "configuration");
   await refuses(planArtifactLinks(f.pm, f.config, async () => { throw new Error(marker); }, f.id, [build]), "read_failure");
   await refuses(planArtifactLinks(f.pm, f.config, f.request, "absent", [build]), "scope");
   await f.pm.update(f.id, { field: ["ado_project=Foreign"] });
@@ -245,6 +247,14 @@ test("links bind current local identity, organization, project and witnessed rev
   await refuses(f.plan(), "read_failure");
   f.transformBatch(() => []);
   await refuses(f.plan(), "read_failure");
+  f.transformBatch((rows) => rows);
+  f.item.relations = [];
+  await f.pm.create({ title: "Same number elsewhere", type: "Task", field: ["ado_id=1", "ado_org_url=https://dev.azure.com/other", "ado_project=Example"] });
+  assert.equal((await f.plan()).ado_id, 1);
+  assert.equal((await resolution.plan(f.id)).remote.revision, 7);
+  const unknown = await f.pm.create({ title: "Unknown organization", type: "Task", field: ["ado_id=1", "ado_project=Example"] });
+  await refuses(f.plan(), "scope");
+  await f.pm.update(unknown.item.id, { unset: ["ado_id"] });
   const duplicate = await f.pm.create({ title: "Foreign duplicate", type: "Task", field: [...f.fields.slice(0, 2), "ado_project=Foreign"] });
   assert.equal(duplicate.item.ado_id, 1);
   await assert.rejects(resolution.plan(f.id), { code: "scope" });

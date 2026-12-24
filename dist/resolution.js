@@ -61,9 +61,14 @@ export function resolutionDigest(value) {
     return createHash("sha256").update(JSON.stringify(value, (_key, entry) => typeof entry === "object" && entry !== null && !Array.isArray(entry)
         ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a < b ? -1 : 1)) : entry)).digest("hex");
 }
-/** One Azure work item cannot be selected through two local identities. */
+/**
+ * One Azure work item cannot be selected through two local identities. Work item IDs are unique per organization,
+ * so a row stored for another organization is a different work item; a row without one stays ambiguous.
+ */
 export function hasUniqueAzureLink(items, item) {
-    return items.filter((row) => row.ado_id === item.ado_id).length === 1;
+    const organization = (row) => normalizeScopeValue(String(row.ado_org_url), true);
+    return items.filter((row) => row.ado_id === item.ado_id &&
+        (row.ado_org_url === undefined || organization(row) === organization(item))).length === 1;
 }
 /** Both the imported revision and any audited per-field agreements witness a minimum Azure revision. */
 export function witnessedAzureRevision(item) {

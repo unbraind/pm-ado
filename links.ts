@@ -86,14 +86,16 @@ function references(input: unknown) {
 /** Digest the normalized fields and reject changes before selecting an item. */
 function verifiedPlan(input: unknown) {
   const plan = input as LinkPlan | undefined;
-  if (plan?.ok !== true || plan.schema !== "pm-ado/link/1" || typeof plan.pm_id !== "string" ||
+  // Exact keys also keep unknown nested values out of the digest.
+  if (plan?.ok !== true || Object.keys(plan).length !== 8 || plan.schema !== "pm-ado/link/1" || typeof plan.pm_id !== "string" ||
       !positiveId(plan.ado_id) || !positiveId(plan.rev) || typeof plan.scope !== "string" ||
       typeof plan.digest !== "string" || !Array.isArray(plan.links) || plan.links.length > maxReferences) throw new LinkRefusal("invalid_plan");
   const typed = references(plan.links.map((entry) => entry?.reference));
   const { digest, ...body } = plan;
   const links = [...typed.values()].map(({ reference }, index) => ({ ...body.links[index]!, reference }));
   const canonical = { ...body, scope: body.scope.toLowerCase(), links };
-  if (links.length !== plan.links.length || links.some(({ action }) => action !== "add" && action !== "present") ||
+  if (links.length !== plan.links.length ||
+      links.some((entry) => Object.keys(entry).length !== 2 || (entry.action !== "add" && entry.action !== "present")) ||
       resolutionDigest(canonical) !== digest.toLowerCase()) throw new LinkRefusal("invalid_plan");
   return { plan: { ...canonical, digest: digest.toLowerCase() }, typed };
 }
@@ -102,8 +104,8 @@ function verifiedPlan(input: unknown) {
 async function select(pm: LinkTracker, config: AdoConfig, request: AdoTransport, id: string, saved?: LinkPlan) {
   const orgUrl = normalizeScopeValue(config.orgUrl, true), project = projectKey(config.project);
   const scope = resolutionScopeReference({ ...config, orgUrl, project });
+  if (!URL.canParse(orgUrl) || !isAdoOrganizationUrl(new URL(orgUrl))) throw new LinkRefusal("configuration");
   try {
-    if (!isAdoOrganizationUrl(new URL(orgUrl))) throw new LinkRefusal("configuration");
     const { items } = await pm.listAllComplete();
     const item = items.find((row) => row.id === id);
     if (!item || !positiveId(item.ado_id) || !sameScope({ ...item, ado_project: projectKey(String(item.ado_project ?? "")) },

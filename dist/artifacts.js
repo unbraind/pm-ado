@@ -27,12 +27,10 @@ const buildPrefix = "vstfs:///Build/Build/";
 const guid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const pullCoordinates = new RegExp(`^(${guid})(?:/|%2f)(${guid})(?:/|%2f)([1-9][0-9]{0,9})$`, "iu");
 const buildCoordinates = /^[1-9][0-9]{0,9}$/u;
-const buildKinds = new Map([
-    ["Found in build", "found_in_build"],
-    ["Integrated in build", "integrated_in_build"],
-]);
+const buildNames = { build: "Build", found_in_build: "Found in build", integrated_in_build: "Integrated in build" };
+const buildKinds = new Map(Object.entries(buildNames).map(([kind, name]) => [name, kind]));
 /** Azure DevOps uses positive signed 32-bit integers for these coordinates. */
-function positiveId(value) {
+export function positiveId(value) {
     return Number.isInteger(value) && Number(value) > 0 && Number(value) <= 2_147_483_647;
 }
 /** Compare canonical strings without locale-dependent ordering. */
@@ -40,7 +38,7 @@ function compare(left, right) {
     return left < right ? -1 : Number(left > right);
 }
 /** Extract supported coordinates only. Undefined is unsupported; null is malformed. */
-function readLink(url, name) {
+export function readLink(url, name) {
     if (typeof url !== "string")
         return null;
     if (url.startsWith(pullPrefix)) {
@@ -60,6 +58,28 @@ function readLink(url, name) {
     }
     return undefined;
 }
+/** Encode only typed coordinates, using the reader to validate the coordinate grammar. */
+export function writeLink(link) {
+    if (!positiveId(link?.id) || typeof link.kind !== "string")
+        return undefined;
+    if (link.kind === "pull_request") {
+        if (typeof link.project_id !== "string" || typeof link.repository_id !== "string" || Object.keys(link).length !== 4)
+            return undefined;
+        const url = `${pullPrefix}${link.project_id.toLowerCase()}%2F${link.repository_id.toLowerCase()}%2F${link.id}`;
+        const name = "Pull Request";
+        if (!readLink(url, name))
+            return undefined;
+        return { rel: "ArtifactLink", url, attributes: { name } };
+    }
+    if (!Object.hasOwn(buildNames, link.kind) || Object.keys(link).length !== 2)
+        return undefined;
+    return { rel: "ArtifactLink", url: `${buildPrefix}${link.id}`, attributes: { name: buildNames[link.kind] } };
+}
+/** Match canonical references and sort positive numeric coordinates in numeric order. */
+export function artifactKey(link) {
+    const coordinates = link.kind === "pull_request" ? `/${link.project_id}/${link.repository_id}` : "";
+    return `${link.kind}${coordinates}/${String(link.id).padStart(10, "0")}`;
+}
 /** Inventory a single observation, counting unknown evidence without copying raw attributes. */
 function inventory(pm_id, ado_id, item) {
     const links = new Map();
@@ -76,10 +96,8 @@ function inventory(pm_id, ado_id, item) {
             unsupported_links++;
         else if (link === null)
             invalid_links++;
-        else {
-            const coordinates = link.kind === "pull_request" ? `/${link.project_id}/${link.repository_id}` : "";
-            links.set(`${link.kind}${coordinates}/${String(link.id).padStart(10, "0")}`, link);
-        }
+        else
+            links.set(artifactKey(link), link);
     }
     const sorted = [...links.keys()].sort(compare);
     return { pm_id, ado_id, rev: item?.rev ?? null,

@@ -115,6 +115,24 @@ export interface ResolutionIntent {
 export declare function resolutionScopeReference(config: AdoConfig, literal?: boolean): string;
 /** Hash recursively sorted JSON so artifact property order has no semantics. */
 export declare function resolutionDigest(value: unknown): string;
+/**
+ * One Azure work item cannot be selected through two local identities. Work item IDs are unique per organization,
+ * so a row stored for another organization is a different work item; a row without one stays ambiguous.
+ */
+export declare function hasUniqueAzureLink(items: readonly Sdk.ItemMetadata[], item: Sdk.ItemMetadata): boolean;
+/** Both the imported revision and any audited per-field agreements witness a minimum Azure revision. */
+export declare function witnessedAzureRevision(item: Sdk.ItemMetadata): number;
+/** Preserve a typed refusal in the host's structured JSON and TOON outputs. */
+export declare function resolutionFailureReceipt<Code extends string>(refusal: {
+    code: Code;
+    remedy: string;
+    exitCode: number;
+}): {
+    ok: false;
+    code: Code;
+    remedy: string;
+    exit_code: number;
+};
 /** Load resolution primitives from package imports or caller-supplied anchors, never inferred launcher paths. */
 export declare function loadResolutionSdk(anchors?: readonly string[]): typeof Sdk;
 /** Refuse malformed portable input before opening a mutation or contacting Azure. */
@@ -172,25 +190,17 @@ export declare class AdoResolutionService {
 }
 /** CLI bridge with host-owned compact TOON/JSON rendering and core Plan persistence. */
 export declare function runResolutionCommand(ctx: CommandHandlerContext, mode: "plan" | "apply"): Promise<ResolutionReceipt | {
-    ok: boolean;
-    plan_id: string;
-    plan: ResolutionPlan;
-    code?: undefined;
-    remedy?: undefined;
-    exit_code?: undefined;
-} | {
-    plan_id?: undefined;
-    ok: boolean;
-    plan: ResolutionPlan;
-    code?: undefined;
-    remedy?: undefined;
-    exit_code?: undefined;
-} | {
-    plan_id?: undefined;
-    plan?: undefined;
-    ok: boolean;
+    ok: false;
     code: ResolutionRefusalCode;
     remedy: string;
     exit_code: number;
+} | {
+    ok: boolean;
+    plan_id: string;
+    plan: ResolutionPlan;
+} | {
+    plan_id?: undefined;
+    ok: boolean;
+    plan: ResolutionPlan;
 }>;
 //# sourceMappingURL=resolution.d.ts.map

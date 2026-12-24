@@ -7,6 +7,8 @@ import { runSprintsCommand, SPRINT_FLAGS } from "./sprints.js";
 export { observeSprints, SprintRefusal, SPRINT_LIMITS } from "./sprints.js";
 import { runRefreshCommand } from "./refresh.js";
 import { runArtifactCommand } from "./artifacts.js";
+import { runLinkCommand } from "./links.js";
+export { applyArtifactLinks, LinkRefusal, planArtifactLinks } from "./links.js";
 export { ARTIFACT_LIMITS, ArtifactRefusal, observeArtifactPlan } from "./artifacts.js";
 export { compileRefreshPlan, validateRefreshInput, refreshSaved, observeRefreshPlan, RefreshRefusal } from "./refresh.js";
 import { runMoveCommand } from "./moves.js";
@@ -976,6 +978,22 @@ export default defineExtension({
                 { long: "--items", value_type: "string", value_name: "ids", description: "Comma-separated exact linked pm IDs (1..20)" },
             ],
             run: runArtifactCommand,
+        });
+        api.registerCommand({
+            name: "ado link-plan",
+            description: "Plan typed Azure pull request and build links without writes",
+            arguments: [{ name: "pm-id", required: true, description: "Exact linked pm item ID" }],
+            flags: [{ long: "--refs", value_type: "string", description: "JSON array of 1 to 20 typed artifact references" }],
+            run: (ctx) => runLinkCommand(ctx, "plan"),
+        });
+        api.registerCommand({
+            name: "ado link-apply",
+            description: "Append missing Azure artifact links at the planned revision",
+            flags: [
+                { long: "--artifact", value_type: "string", value_name: "file", description: "JSON receipt from ado link-plan" },
+                { long: "--dry-run", value_type: "boolean", description: "Check the plan and prepare additions without writing" },
+            ],
+            run: (ctx) => runLinkCommand(ctx, "apply"),
         });
         api.registerCommand({
             name: "ado triage",

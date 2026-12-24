@@ -1,7 +1,7 @@
 /** Read-only delivery evidence at the Azure work-item revisions observed in one batch. */
 import type { PmClient } from "@unbrained/pm-cli/sdk";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
-import { type AdoConfig, type AdoTransport } from "./index.ts";
+import { type AdoConfig, type AdoRelation, type AdoTransport } from "./index.ts";
 /** Maximum selected items and distinct links returned for each item. */
 export declare const ARTIFACT_LIMITS: {
     readonly items: 20;
@@ -49,6 +49,14 @@ export declare class ArtifactRefusal extends Error {
     /** Capture a stable refusal code and operator remedy. */
     constructor(code: ArtifactRefusalCode);
 }
+/** Azure DevOps uses positive signed 32-bit integers for these coordinates. */
+export declare function positiveId(value: unknown): value is number;
+/** Extract supported coordinates only. Undefined is unsupported; null is malformed. */
+export declare function readLink(url: unknown, name: unknown): ArtifactLink | undefined | null;
+/** Encode only typed coordinates, using the reader to validate the coordinate grammar. */
+export declare function writeLink(link: ArtifactLink): AdoRelation | undefined;
+/** Match canonical references and sort positive numeric coordinates in numeric order. */
+export declare function artifactKey(link: ArtifactLink): string;
 /**
  * Observe explicit imported identities through a complete, host-bound SDK read.
  * One Azure relation batch supplies the evidence after resolving a configured project ID.

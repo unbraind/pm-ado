@@ -69,7 +69,7 @@ test("the packed project extension passes strict health without git", async (t) 
       assert.equal(receipt.details.extension.name, "pm-ado");
       assert.equal(receipt.details.activated, true);
       assert.deepEqual(receipt.details.command_paths.sort(), [
-        "ado artifact-plan", "ado contract", "ado export", "ado import", "ado move-preview",
+        "ado artifact-plan", "ado contract", "ado export", "ado import", "ado link-apply", "ado link-plan", "ado move-preview",
         "ado refresh-plan", "ado resolve-apply", "ado resolve-plan", "ado sprints", "ado sync", "ado triage", "ado validate",
       ]);
       assert.equal(existsSync(join(tracker, ".git")), false);

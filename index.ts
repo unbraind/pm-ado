@@ -30,6 +30,9 @@ export { observeSprints, SprintRefusal, SPRINT_LIMITS } from "./sprints.ts";
 export type { SprintOptions, SprintReport, SprintRefusalCode, SprintTimeframe } from "./sprints.ts";
 import { runRefreshCommand } from "./refresh.ts";
 import { runArtifactCommand } from "./artifacts.ts";
+import { runLinkCommand } from "./links.ts";
+export { applyArtifactLinks, LinkRefusal, planArtifactLinks } from "./links.ts";
+export type { LinkPlan, LinkReceipt, LinkRefusalCode } from "./links.ts";
 export { ARTIFACT_LIMITS, ArtifactRefusal, observeArtifactPlan } from "./artifacts.ts";
 export type { ArtifactLink, ArtifactPlan, ArtifactRefusalCode, ArtifactRow } from "./artifacts.ts";
 export { compileRefreshPlan, validateRefreshInput, refreshSaved, observeRefreshPlan, RefreshRefusal } from "./refresh.ts";
@@ -1184,6 +1187,23 @@ export default defineExtension({
         { long: "--items", value_type: "string", value_name: "ids", description: "Comma-separated exact linked pm IDs (1..20)" },
       ],
       run: runArtifactCommand,
+    });
+
+    api.registerCommand({
+      name: "ado link-plan",
+      description: "Plan typed Azure pull request and build links without writes",
+      arguments: [{ name: "pm-id", required: true, description: "Exact linked pm item ID" }],
+      flags: [{ long: "--refs", value_type: "string", description: "JSON array of 1 to 20 typed artifact references" }],
+      run: (ctx: CommandHandlerContext) => runLinkCommand(ctx, "plan"),
+    });
+    api.registerCommand({
+      name: "ado link-apply",
+      description: "Append missing Azure artifact links at the planned revision",
+      flags: [
+        { long: "--artifact", value_type: "string", value_name: "file", description: "JSON receipt from ado link-plan" },
+        { long: "--dry-run", value_type: "boolean", description: "Check the plan and prepare additions without writing" },
+      ],
+      run: (ctx: CommandHandlerContext) => runLinkCommand(ctx, "apply"),
     });
 
     api.registerCommand({

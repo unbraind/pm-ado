@@ -33,7 +33,7 @@ bunx --bun --no-install pm health --strict-exit --full --output-format toon
 For a release check, install the candidate tarball in place of `pm-ado` in the
 npm or Bun install command above and pin `@unbrained/pm-cli@<host-version>`.
 After publication, repeat in a fresh project with `pm-ado@<published-version>`
-and the same host. A successful project install lists all eleven `ado` commands.
+and the same host. A successful project install lists all fourteen `ado` commands.
 Strict health must then exit 0 with zero warnings. These verdict fields have
 the same values in JSON and TOON.
 
@@ -99,7 +99,7 @@ being linked to a different local item. The same-organization URL check follows
 ## Status
 
 Under `pm ado`, the package registers `validate`, `import`, `export`, `sync`,
-`artifact-plan`, `refresh-plan`, `resolve-plan`, `resolve-apply`, `move-preview`,
+`artifact-plan`, `link-plan`, `link-apply`, `refresh-plan`, `resolve-plan`, `resolve-apply`, `move-preview`,
 `sprints`, `triage` and `contract`. The sync commands use the host SDK for item mutations, expanded batch
 reads, revision-checked updates, typed relation adapters and a dedicated base
 snapshot for per-field three-way reconciliation. Conflicts have structured
@@ -208,7 +208,7 @@ removing it produces an explicit dependency refusal; read-only refresh still wor
 
 `ado validate`, `ado contract`, `ado import`, `ado export`, `ado sync`,
 `ado move-preview`, `ado resolve-plan`, `ado resolve-apply`, `ado refresh-plan`,
-`ado artifact-plan`, `ado sprints` and `ado triage` work in plain trackers without git. Network operations
+`ado artifact-plan`, `ado link-plan`, `ado link-apply`, `ado sprints` and `ado triage` work in plain trackers without git. Network operations
 still need Azure configuration. Contract discovery requires an explicit project.
 Release, changelog and GitHub workflows need a git checkout.
 
@@ -417,6 +417,43 @@ returned work item from another project, exits 3 with a sanitized remedy.
 The command only reads both trackers. The receipt describes associations at the
 observed work-item revision. PR merge state, build results and classic release
 links require separate evidence.
+
+## Attach pull requests and builds to a work item
+
+Use an Azure token with **Work Items read and write** access for this workflow.
+A GUID in `ADO_PROJECT` also requires **Project and Team read** access. Plan
+against the exact PM ID of an existing item linked to the configured project.
+Review the plan's observed revision, digest and per-reference `add` or
+`present` actions before applying the JSON file.
+
+```sh
+pm ado link-plan example-a --refs '[
+  {"kind":"pull_request","project_id":"01234567-89ab-cdef-0123-456789abcdef","repository_id":"fedcba98-7654-3210-fedc-ba9876543210","id":17},
+  {"kind":"build","id":41},
+  {"kind":"found_in_build","id":42},
+  {"kind":"integrated_in_build","id":43}
+]' --json > links.json
+pm ado link-apply --artifact links.json --dry-run --json
+pm ado link-apply --artifact links.json --json
+```
+
+Provide up to 20 references. Pull request coordinates can name another project
+in the same organization. Azure artifact existence is not checked. Link apply
+appends missing links in one revision-checked PATCH and preserves existing
+relations. Sync does not attach or remove artifact links.
+
+A `revision_conflict` means the work item changed before the PATCH could
+apply. Make and review a fresh plan. Changing the Azure token or project
+also requires a fresh plan. Reapplying a satisfied plan reports
+`present` for all requested links without sending a PATCH. When a PATCH
+response is lost, the command reads the work item once. If that read cannot
+confirm every link, `unknown_outcome` means you should run `link-plan` to
+inspect the current state before deciding whether to apply again.
+
+The SDK offers `planArtifactLinks(pm, config, transport, pmId, refs)` and
+`applyArtifactLinks(pm, config, transport, plan[, dryRun])`. They return
+`LinkPlan` and `LinkReceipt` respectively, and throw `LinkRefusal` with a
+stable `LinkRefusalCode`. See the [artifact link contract](docs/typed-relations.md#artifact-links).
 
 ## Empty prepared releases
 

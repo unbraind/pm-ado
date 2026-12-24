@@ -2,7 +2,7 @@ import { previewTransport } from "./preview-transport.ts";
 /** Read-only delivery evidence at the Azure work-item revisions observed in one batch. */
 import type { PmClient } from "@unbrained/pm-cli/sdk";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
-import { AdoClient, EXIT_CODE, readConfig, type AdoConfig, type AdoTransport, type AdoWorkItem } from "./index.ts";
+import { AdoClient, EXIT_CODE, readConfig, type AdoConfig, type AdoRelation, type AdoTransport, type AdoWorkItem } from "./index.ts";
 import { normalizeScopeValue, sameScope } from "./normalization.ts";
 
 /** Maximum selected items and distinct links returned for each item. */
@@ -68,13 +68,11 @@ const buildPrefix = "vstfs:///Build/Build/";
 const guid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const pullCoordinates = new RegExp(`^(${guid})(?:/|%2f)(${guid})(?:/|%2f)([1-9][0-9]{0,9})$`, "iu");
 const buildCoordinates = /^[1-9][0-9]{0,9}$/u;
-const buildKinds = new Map<unknown, BuildKind>([
-  ["Found in build", "found_in_build"],
-  ["Integrated in build", "integrated_in_build"],
-]);
+const buildNames = { build: "Build", found_in_build: "Found in build", integrated_in_build: "Integrated in build" } as const;
+const buildKinds = new Map<unknown, BuildKind>(Object.entries(buildNames).map(([kind, name]) => [name, kind as BuildKind]));
 
 /** Azure DevOps uses positive signed 32-bit integers for these coordinates. */
-function positiveId(value: unknown): value is number {
+export function positiveId(value: unknown): value is number {
   return Number.isInteger(value) && Number(value) > 0 && Number(value) <= 2_147_483_647;
 }
 
@@ -84,7 +82,7 @@ function compare(left: string, right: string): number {
 }
 
 /** Extract supported coordinates only. Undefined is unsupported; null is malformed. */
-function readLink(url: unknown, name: unknown): ArtifactLink | undefined | null {
+export function readLink(url: unknown, name: unknown): ArtifactLink | undefined | null {
   if (typeof url !== "string") return null;
   if (url.startsWith(pullPrefix)) {
     const match = pullCoordinates.exec(url.slice(pullPrefix.length));
@@ -102,6 +100,26 @@ function readLink(url: unknown, name: unknown): ArtifactLink | undefined | null 
   return undefined;
 }
 
+/** Encode only typed coordinates, using the reader to validate the coordinate grammar. */
+export function writeLink(link: ArtifactLink): AdoRelation | undefined {
+  if (!positiveId(link?.id) || typeof link.kind !== "string") return undefined;
+  if (link.kind === "pull_request") {
+    if (typeof link.project_id !== "string" || typeof link.repository_id !== "string" || Object.keys(link).length !== 4) return undefined;
+    const url = `${pullPrefix}${link.project_id.toLowerCase()}%2F${link.repository_id.toLowerCase()}%2F${link.id}`;
+    const name = "Pull Request";
+    if (!readLink(url, name)) return undefined;
+    return { rel: "ArtifactLink", url, attributes: { name } };
+  }
+  if (!Object.hasOwn(buildNames, link.kind) || Object.keys(link).length !== 2) return undefined;
+  return { rel: "ArtifactLink", url: `${buildPrefix}${link.id}`, attributes: { name: buildNames[link.kind] } };
+}
+
+/** Match canonical references and sort positive numeric coordinates in numeric order. */
+export function artifactKey(link: ArtifactLink): string {
+  const coordinates = link.kind === "pull_request" ? `/${link.project_id}/${link.repository_id}` : "";
+  return `${link.kind}${coordinates}/${String(link.id).padStart(10, "0")}`;
+}
+
 /** Inventory a single observation, counting unknown evidence without copying raw attributes. */
 function inventory(pm_id: string, ado_id: number, item: AdoWorkItem | undefined): ArtifactRow {
   const links = new Map<string, ArtifactLink>();
@@ -115,10 +133,7 @@ function inventory(pm_id: string, ado_id: number, item: AdoWorkItem | undefined)
     const link = readLink(relation.url, relation.attributes?.name);
     if (link === undefined) unsupported_links++;
     else if (link === null) invalid_links++;
-    else {
-      const coordinates = link.kind === "pull_request" ? `/${link.project_id}/${link.repository_id}` : "";
-      links.set(`${link.kind}${coordinates}/${String(link.id).padStart(10, "0")}`, link);
-    }
+    else links.set(artifactKey(link), link);
   }
   const sorted = [...links.keys()].sort(compare);
   return { pm_id, ado_id, rev: item?.rev ?? null,

@@ -3,6 +3,8 @@ export { observeTriage, TriageRefusal } from "./triage.ts";
 export type { TriageClass, TriageOptions, TriageRow, TriageReport, TriageRefusalCode } from "./triage.ts";
 export { observeSprints, SprintRefusal, SPRINT_LIMITS } from "./sprints.ts";
 export type { SprintOptions, SprintReport, SprintRefusalCode, SprintTimeframe } from "./sprints.ts";
+export { applyArtifactLinks, LinkRefusal, planArtifactLinks } from "./links.ts";
+export type { LinkPlan, LinkReceipt, LinkRefusalCode } from "./links.ts";
 export { ARTIFACT_LIMITS, ArtifactRefusal, observeArtifactPlan } from "./artifacts.ts";
 export type { ArtifactLink, ArtifactPlan, ArtifactRefusalCode, ArtifactRow } from "./artifacts.ts";
 export { compileRefreshPlan, validateRefreshInput, refreshSaved, observeRefreshPlan, RefreshRefusal } from "./refresh.ts";

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags: []
 created_at: "2026-11-18T15:01:19.082Z"
-updated_at: "2026-12-24T05:23:40.225Z"
+updated_at: "2026-12-24T05:36:58.170Z"
 deadline: "2026-12-24T00:00:00.000Z"
 closed_at: "2026-12-24T05:23:40.214Z"
 completed_at: "2026-12-24T05:23:40.214Z"
@@ -17,12 +17,13 @@ parent: pm-ado-g4v1
 resolution: Read-only command and SDK function observeSprints with two bounded GETs and one complete tracker snapshot
 expected_result: Exact iteration and area paths and leftovers are visible before a move
 actual_result: Seven sprint tests with full in-process coverage of sprints.ts and a packed run against a local fake Azure server pass
-comments[5]{created_at,author,text}:
+comments[6]{created_at,author,text}:
   "2026-12-24T04:25:25.669Z",codex-sol,"Started the CLI and SDK slice. I will follow triage for snapshot scope, refusals, and compact output, and use only fake Azure responses for verification."
   "2026-12-24T04:34:18.308Z",codex-sol,"Implemented two GETs and one certified SDK snapshot. The report uses inclusive UTC sprint dates, preserves legacy scope matching, caps samples at 50, and emits one type per preview. The fixture suite is checking malformed data, limits, tracker bytes, and replay through a POSIX shell."
   "2026-12-24T05:10:32.856Z",codex-sol,"The focused coverage gate measured 100 percent statements, lines, branches, and functions for sprints.ts. The installed no-git fixture measured two Azure GETs, 1217 JSON bytes and 744 TOON bytes and replayed the suggested preview through a POSIX shell. Authoritative tracker bytes were identical. The host SDK can publish derived caches during a complete list; pm-ado-sdk-read-without-cache tracks the host capability needed for a fully filesystem-write-free read."
   "2026-12-24T05:20:55.979Z",codex-sol,"Final verification passed: 173 related regression and compatibility tests, the linked sprint test with 6 passing cases, and 31 break-it mutations. The sprint source measured 100 percent statements, lines, branches, and functions in process. Typecheck, build, build:test, lint, docstring, duplication, and changelog:check passed. Outside-team IDs require the explicit option and are excluded from move suggestions. Preview suggestions also require stored organization provenance and numeric Azure IDs."
   "2026-12-24T05:23:37.537Z",claude-orchestrator,"Orchestrator review: Microsoft's REST 7.1 reference shows sprints with null dates while timeFrame only knows past, current and future, so requiring agreement with that label could refuse the whole report. Dates alone now decide. Overlapping sprints are all shown as current, without a suggested move. The list limit is 1,000 because biweekly sprints pass 100 after four years. Checked from the packed package against a local fake Azure server: two GETs, tracker files identical."
+  "2026-12-24T05:36:58.169Z",claude-orchestrator,"Review round 1: paths_from is now tracker, because stored paths can contain local edits that were not pushed. A custom team field reports only the number of leftovers, without IDs or a suggested move. The suggestion also considers items beyond the listed sample. move-preview uses Azure's own spelling of the project for a target path. The guide ships in the npm package."
 files[14]{path,scope}:
   contracts.ts,project
   index.ts,project

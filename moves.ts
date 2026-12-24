@@ -183,13 +183,13 @@ export async function simulateMove(config: AdoConfig, request: AdoTransport, opt
     for (const item of local) {
       const current = remote.get(Number(item.ado_id));
       const before = current ? scope(current) : null;
-      const after = before ? { area: options.areaPath ?? before.area, iteration: options.iterationPath ?? before.iteration } : null;
+      const after = before ? { area: inProject(options.areaPath, before.area), iteration: inProject(options.iterationPath, before.iteration) } : null;
       let code: MoveRefusalCode | null = null;
       if (!current) code = "not_found";
       else if (typeof current.fields["System.TeamProject"] !== "string" || projectKey(current.fields["System.TeamProject"]) !== project ||
           current.fields["System.WorkItemType"] !== type || contract.types[0]!.disabled) code = "field_contract";
       else {
-        const fields = Object.fromEntries([["System.AreaPath", options.areaPath], ["System.IterationPath", options.iterationPath]].filter(([, value]) => value !== undefined));
+        const fields = Object.fromEntries([["System.AreaPath", options.areaPath && after!.area], ["System.IterationPath", options.iterationPath && after!.iteration]].filter(([, value]) => value !== undefined));
         if (Object.entries(fields).some(([ref, value]) => {
           const field = contract.types[0]!.fields.find((entry) => entry.ref === ref);
           return !field || !field.writable || field.type !== "treePath" || field.allowed.length > 0 && !field.allowed.includes(value);
@@ -222,6 +222,10 @@ export async function simulateMove(config: AdoConfig, request: AdoTransport, opt
     if (error instanceof MoveRefusal || error instanceof ContractRefusal) throw error;
     throw new MoveRefusal("remote_failure");
   }
+}
+/** Give a requested path the project spelling Azure uses for the item's current path, or keep the current path. */
+function inProject(requested: string | undefined, current: string): string {
+  return requested === undefined ? current : [current.split("\\")[0], ...requested.split("\\").slice(1)].join("\\");
 }
 /** Read the complete host snapshot and delegate rendering to the pm command runtime. */
 export async function runMoveCommand(ctx: CommandHandlerContext) {

@@ -42,10 +42,10 @@ type AreaReport = {
     code: "unsupported_team_field";
     remedy: string;
 };
-/** Compact team discovery and last-sync planning evidence. */
+/** Compact team discovery and planning evidence from the paths stored in the tracker. */
 export interface SprintReport {
     ok: true;
-    paths_from: "last_sync";
+    paths_from: "tracker";
     azure_reads: number;
     sprints: Sprint[];
     areas: AreaReport;

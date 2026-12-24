@@ -62,7 +62,7 @@ async function fixture(t: test.TestContext) {
   const { item } = await pm.create({ title: "sensitive-title", description: "sensitive-body", type: "Task" });
   const snapshot = await pm.listAllComplete();
   const service = teamService();
-  /** Model last-sync metadata, including damage the CLI would not write. */
+  /** Model stored sync metadata, including damage the CLI would not write. */
   const linked = (id: number, patch: Record<string, unknown> = {}): ItemMetadata => ({ ...item, id: `fixture-${String(id).padStart(3, "0")}`,
     ado_id: id, ado_org_url: orgUrl, ado_project: "EXAMPLE", ado_area_path: areaPath, ado_iteration_path: pastPath, ...patch });
   let localReads = 0;
@@ -117,7 +117,7 @@ test("sprints buckets every valid open scoped link once and suppresses unrelated
   assert.equal(f.localReads(), 1);
   assert.equal(report.azure_reads, 2);
   assert.equal(f.service.calls.length, 2);
-  assert.equal(report.paths_from, "last_sync");
+  assert.equal(report.paths_from, "tracker");
   assert.deepEqual(report.sprints.map(({ path, timeframe }) => [path, timeframe]), [[pastPath, "past"], [activePath, "current"], [nextPath, "future"]]);
   assert.deepEqual(report.sprints[1], { path: activePath, start: "2026-12-16", finish: "2026-12-24", timeframe: "current" });
   assert.deepEqual(report.areas, { default: "example\\platform",
@@ -156,7 +156,9 @@ test("sprints handles omitted records, no current sprint and custom team fields 
   assert.match(custom.areas.remedy, /System\.AreaPath/u);
   assert.equal(custom.sprints.at(-1)!.timeframe, "undated");
   assert.equal(custom.next, null);
-  assert.equal(custom.leftovers.total, 2);
+  assert.deepEqual(custom.leftovers, { total: 2, ids: [], truncated: true }, "items of a possibly foreign team stay unnamed");
+  data.iterations = { value: [old, active] };
+  assert.equal((await f.observe([item])).next, null, "no move is suggested for items of a possibly foreign team");
   assert.deepEqual(custom.outside_team, { count: 1 });
   assert.equal(custom.unclassified, 0);
   assert.doesNotMatch(JSON.stringify(custom), /private stream/u);
@@ -213,6 +215,10 @@ test("sprints enforces response and ID limits, preserving totals at the exact bo
   assert.match(report.next!, /--type Bug$/u);
   assert.doesNotMatch(report.next!, /fixture-051/u);
   assert.equal(report.next!.match(/fixture-\d+/gu)!.length, 50);
+  const legacy = Array.from({ length: 50 }, (_, index) => f.linked(index + 1, { ado_org_url: undefined }));
+  const later = await f.observe([...legacy, f.linked(51)]);
+  assert.equal(later.leftovers.ids.includes("fixture-051"), false);
+  assert.match(later.next!, /--items fixture-051 /u, "a movable item beyond the listed sample is still offered");
   data.iterations = { value: [active, old, undated, ...many] };
   await refuses(f.observe(items), "size_limit");
   data.iterations = { value: [active, old] };
@@ -309,7 +315,7 @@ function unchanged(root: string, before: ReturnType<typeof trackerBytes>) {
   for (const [path, content] of Object.entries(before)) assert.equal(Buffer.compare(content, after[path]!), 0, path);
 }
 
-test("installed sprints renders JSON and TOON without git and its POSIX command reaches real move-preview", { timeout: fixtureTestTimeoutMs }, async (t) => {
+test("installed sprints renders JSON and TOON without git and its POSIX command reaches real move-preview", { timeout: fixtureTestTimeoutMs, skip: process.platform === "win32" }, async (t) => {
   const f = await fixture(t);
   const service = moveService([moveItem(1, { "System.TeamProject": "EXAMPLE", "System.AreaPath": areaPath, "System.IterationPath": pastPath }),
     moveItem(2, { "System.TeamProject": "Example", "System.AreaPath": exactArea, "System.IterationPath": pastPath })]);
@@ -382,7 +388,7 @@ test("installed sprints renders JSON and TOON without git and its POSIX command 
   const contract = await cli("contracts", "--command", "ado sprints", "--json");
   assert.match(contract.stdout, /include-outside-ids/u);
   const decoded = decodeToon(toon.stdout) as unknown as SprintReport;
-  assert.equal(decoded.paths_from, "last_sync");
+  assert.equal(decoded.paths_from, "tracker");
   assert.equal(decoded.next, report.next);
   assert.equal(decoded.azure_reads, 2);
   assert.deepEqual(decoded.sprints, report.sprints);

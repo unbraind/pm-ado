@@ -31,10 +31,10 @@ export type SprintTimeframe = "past" | "current" | "future" | "undated";
 type Sprint = { path: string; start: string | null; finish: string | null; timeframe: SprintTimeframe };
 type Area = { path: string; include_children: boolean };
 type AreaReport = { default: string | null; values: Area[] } | { code: "unsupported_team_field"; remedy: string };
-/** Compact team discovery and last-sync planning evidence. */
+/** Compact team discovery and planning evidence from the paths stored in the tracker. */
 export interface SprintReport {
   ok: true;
-  paths_from: "last_sync";
+  paths_from: "tracker";
   azure_reads: number;
   sprints: Sprint[];
   areas: AreaReport;
@@ -209,8 +209,8 @@ export async function observeSprints(pmRoot: string, pm: Pick<PmClient, "listAll
     const { invalid } = indexSyncIdentities(scoped, { ...config, project });
     const byPath = new Map(sprints.map((sprint) => [sprint.path.toLowerCase(), sprint]));
     const areaKeys = "values" in areas ? areas.values.map((area) => ({ ...area, path: area.path.toLowerCase() })) : null;
-    const counts = new Map<string, number>(), sampled: { id: string; type: string; previewable: boolean }[] = [], outside: string[] = [];
-    let unclassified = 0, pastTotal = 0, outsideCount = 0;
+    const counts = new Map<string, number>(), leftovers: string[] = [], move: string[] = [], outside: string[] = [];
+    let type: string | undefined, unclassified = 0, pastTotal = 0, outsideCount = 0;
     for (const item of scoped.sort((a, b) => compare(a.id, b.id))) {
       const reason = invalid.get(item.id);
       if (item.ado_id === undefined || reason === "foreign_scope" || sdk.isTerminalStatus(item.status, status)) continue;
@@ -228,21 +228,24 @@ export async function observeSprints(pmRoot: string, pm: Pick<PmClient, "listAll
       counts.set(sprint.path, (counts.get(sprint.path) ?? 0) + 1);
       if (sprint.timeframe === "past" && !outsideTeam && (!areaKeys || area)) {
         pastTotal++;
-        if (sampled.length < SPRINT_LIMITS.ids) sampled.push({ id: item.id, previewable: !!item.ado_org_url && typeof item.ado_id === "number",
-          type: typeof item.ado_type === "string" && item.ado_type.trim() ? item.ado_type.trim() : "Task" });
+        // A custom team field cannot show whose items these are, so only their number is reported.
+        if (!areaKeys) continue;
+        if (leftovers.length < SPRINT_LIMITS.ids) leftovers.push(item.id);
+        if (!item.ado_org_url || typeof item.ado_id !== "number") continue;
+        const itemType = typeof item.ado_type === "string" && item.ado_type.trim() || "Task";
+        type ??= itemType;
+        if (itemType === type && move.length < MOVE_LIMITS.items) move.push(item.id);
       }
     }
     const [current, ambiguous] = sprints.filter((sprint) => sprint.timeframe === "current");
     const upcoming = sprints.find((sprint) => sprint.timeframe === "future");
-    const type = sampled.find((item) => item.previewable)?.type, ids = sampled.map((item) => item.id);
-    const move = sampled.filter((item) => item.previewable && item.type === type).slice(0, MOVE_LIMITS.items).map((item) => item.id);
     const next = current && !ambiguous && move.length ? sdk.renderPmCommand(["ado", "move-preview", ...sdk.resolvePmCommandScopeArgs(options.scope ?? { path: pmRoot }),
       "--project", config.project.trim(), "--items", move.join(","), "--iteration-path", current.path, "--type", type!], undefined, "posix") : null;
     return {
-      ok: true, paths_from: "last_sync", azure_reads: azureReads, areas, next, unclassified,
+      ok: true, paths_from: "tracker", azure_reads: azureReads, areas, next, unclassified,
       sprints: options.all ? sprints : sprints.filter((sprint) => sprint.timeframe === "current" || sprint === upcoming || sprint.timeframe === "past" && counts.has(sprint.path)),
       open_by_sprint: sprints.filter((sprint) => counts.has(sprint.path)).map((sprint) => ({ path: sprint.path, count: counts.get(sprint.path)! })),
-      leftovers: { total: pastTotal, ids, truncated: pastTotal > ids.length },
+      leftovers: { total: pastTotal, ids: leftovers, truncated: pastTotal > leftovers.length },
       outside_team: { count: outsideCount, ...(options.includeOutsideIds ? { ids: outside, truncated: outsideCount > outside.length } : {}) },
     };
   } catch { throw new SprintRefusal("read_failure"); }

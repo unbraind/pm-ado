@@ -722,7 +722,7 @@ export async function runSyncCommand(ctx: CommandHandlerContext, mode: "import" 
       if (local === undefined) { plan.action = "create_local"; plan.import_fields = Object.keys(values); entry.pullRelations = true; continue; }
       const { l, r, relationPlan } = await linkedSyncValues(remote, localFields!, remoteFields!, config, identities, snapshotReader, (plan) => diagnostics.push(...plan.unmapped, ...plan.unmappedLocal));
       const storedBase = readBase(local, r, normalization);
-      const minimum = Math.max(0, ...Object.values(readBaseRevisions(storedBase)), observed.get(local.id) ?? 0);
+      const minimum = Math.max(0, ...Object.values(readBaseRevisions(storedBase)), observed.get(local.id)!);
       if (remote.rev < minimum) throw new CommandError("Azure returned an older revision than durable local recovery; re-read both trackers", EXIT_CODE.conflict);
       const base = storedBase;
       entry.base = base;

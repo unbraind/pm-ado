@@ -3569,6 +3569,35 @@ test("older remote revision snapshots refuse import, export and sync before any 
   await assert.rejects(resolver(f).plan((await row(f.pm)).id), { code: "stale_remote" });
 });
 
+test("an older Azure reply is refused by the observed history or the per-field agreement alone", async (t) => {
+  /** Refuse the first Azure snapshot in every mode although the stored item revision permits it. */
+  const refuses = async (prepare: (f: SyncFixture, item: runtimeSdk.ItemMetadata) => Promise<void>) => {
+    const { f, item } = await importedFixture(t);
+    const older = structuredClone(f.items.get(1)!);
+    await prepare(f, item);
+    f.items.set(1, older);
+    const before = snapshot(f.pmRoot);
+    for (const mode of ["import", "export", "sync"]) {
+      const refused = await f.command(mode);
+      assert.equal(refused.code, "ADO_CONFLICT");
+      assert.match(refused.error!, /older revision than durable local recovery/u);
+      assert.deepEqual(snapshot(f.pmRoot), before);
+    }
+  };
+  /** Store field agreements at one revision outside sync, which history does not count as observed. */
+  const agree = (item: runtimeSdk.ItemMetadata, revision: number) => {
+    const base = JSON.parse(String(item.ado_sync_base)) as Record<string, unknown>;
+    const revisions = JSON.parse(String(base.ado_agreed_revisions)) as Record<string, number>;
+    return JSON.stringify({ ...base, ado_agreed_revisions: JSON.stringify(Object.fromEntries(Object.keys(revisions).map((key) => [key, revision]))) });
+  };
+  await refuses(async (f, item) => {
+    advanceAzureFields(f, 1, { "System.Title": "Newer observation" });
+    assert.equal((await f.command("import")).ok, true);
+    await f.setFields(item.id, { ado_rev: 1, ado_sync_base: agree(await row(f.pm), 1) });
+  });
+  await refuses(async (f, item) => { await f.setFields(item.id, { ado_sync_base: agree(item, 2) }); });
+});
+
 /** Independent projections for the two-sided, interruptible three-way reference model. */
 test("round-3 model: 512 two-sided sequences preserve edits and witness every base advance", async (t) => {
   const { f, rows } = await importedFixture(t, [1, 2, 3].map((id) => workItem(id, { "System.AssignedTo": "" })));

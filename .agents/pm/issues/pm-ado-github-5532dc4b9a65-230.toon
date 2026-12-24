@@ -2,12 +2,23 @@ id: pm-ado-github-5532dc4b9a65-230
 title: Node 26 Deep release gates fail branch coverage in sync.ts after #228
 description: "GH issue #230: https://github.com/unbraind/pm-ado/issues/230 · author @unbraind · created 2026-12-24T05:33:40Z · updated 2026-12-24T05:33:40Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#230","github_author:unbraind"
 created_at: "2026-12-24T05:33:40Z"
-updated_at: "2026-12-24T07:34:59.630Z"
+updated_at: "2026-12-24T08:59:02.868Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T08:59:01.649Z"
+completed_at: "2026-12-24T08:59:01.649Z"
 author: pm-github
+estimated_minutes: 60
+resolution: "Since #228 every linked item has an observed revision before planning starts, so the zero fallback next to the durable revision fence could never apply; it is removed. A deterministic test now covers the fence itself, which only seeded models reached before: ado_rev is lowered below the per-field agreement, Azure returns the older revision, and import, export and sync refuse without any change."
+expected_result: 100 percent branch coverage on Node 26 without exclusions
+actual_result: "The Node 26 branch report has no uncovered branch in this block, and the new test fails when the fence is removed"
+files[2]{path,scope}:
+  sync.ts,project
+  test/sync.test.ts,project
+close_reason: Fixed the unreachable fallback in sync.ts that Node 26 reported as an uncovered branch
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-24T05:33:40Z"

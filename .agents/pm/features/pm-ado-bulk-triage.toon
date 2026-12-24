@@ -6,16 +6,19 @@ status: in_progress
 priority: 3
 tags: []
 created_at: "2026-11-18T15:01:20.468Z"
-updated_at: "2026-12-24T01:43:34.667Z"
+updated_at: "2026-12-24T01:56:22.709Z"
 author: codex-sol
 acceptance_criteria: "Produce a bounded read-only summary that joins stable identities, sparse refresh and conflict decisions with explicit next actions."
 parent: pm-ado-g4v1
-comments[5]{created_at,author,text}:
+comments[8]{created_at,author,text}:
   "2026-12-24T00:25:07.368Z",codex-sol,"Use one expanded batch pass with the sync field, graph and history decisions. Report pending effects and incomplete evidence before agreement, and bind SDK continuations to fresh evidence from both sides."
   "2026-12-24T00:41:32.524Z",codex-sol,"The loopback fixture measured 40,641 JSON stdout bytes and six reads for refresh, sync preview and the one conflict plan; triage returned 9,776 bytes and two reads for the first page with complete totals for 204 linked items. Executed the emitted scalar plan, scoped sync preview and local inspection in a no-git tracker."
   "2026-12-24T00:49:13.534Z",codex-sol,"The nine linked triage cases pass and focused V8 reports 100% lines, branches and functions in triage.ts. Each case failed its own assertion after temporarily breaking its class, scoped command, batching, outbox evidence, project check, output budget, state alias, graph evidence or create-settlement behavior. Restored source and rebuilt before rerunning."
   "2026-12-24T01:32:38.658Z",codex-sol,"The final journal reader refuses if an active record disappears during lookup or lacks a verifiable scope. A fixture moves the record during the lookup, checks private-file bytes and mode, and verifies that a later read ignores settled archives. The no-git CLI case executes the emitted visibility retry as well as a scalar plan, scoped sync preview and local inspection. Focused V8 has no uncovered ranges in observeTriage or inspectSyncOutbox, and the final linked test passed."
   "2026-12-24T01:43:33.445Z",codex-sol,"The final linked run passed ten triage tests. A combined 16-case focused run covered the report and extracted identity, graph, direction and journal functions with no uncovered V8 ranges. The interrupted ownership case rejected a mutation that removed sync's owned-field override. All 33 other test files passed serially. The unfiltered sync file reached its 30-minute watchdog at quick seed depth, and the repository's CI-selected sync run passed 369 cases. Typecheck, test build, lint, docstring and duplication passed."
+  "2026-12-24T01:47:03.916Z",codex-sol,"Review follow-up: omit agreement from the default view, surface local Azure provenance when the remote ID is unavailable, and measure complete default and full-view reads through their final pages."
+  "2026-12-24T01:53:00.516Z",codex-sol,"Complete local-contract JSON measurement for 204 linked items through the last page: refresh-plan, sync dry-run and one resolve-plan returned 40,641 bytes over 6 Azure reads. Default triage returned 2,127 bytes over 2 reads in 1 page and counted 201 agreements. Triage with include-agreement returned 88,380 bytes over 22 reads in 11 pages, exceeding the three-command route on both measures. Each page reread the same 204 items."
+  "2026-12-24T01:56:21.909Z",codex-sol,"The review changes passed all ten linked triage tests and focused V8 measured 100% lines, branches and functions in triage.ts. Three break-it probes exposed visible agreement rows in the default view, a looping unavailable action, and a benchmark stopped after one page. The no-git CLI ran the replacement action and received the stored Azure URL and revision. Contract, documentation, public API and health checks passed, as did typecheck, build, test build, lint, docstring and duplication."
 files[6]{path,scope}:
   index.ts,project
   sync-outbox.ts,project

@@ -276,10 +276,13 @@ pm ado triage --pm-path .agents/pm --json
 pm ado triage --pm-path .agents/pm --after '<next_cursor>' --output-format toon
 ```
 
-Omit `--items` to survey the tracker. Use comma-separated exact pm IDs to
-narrow the survey, for example `--items fixture-triage-3`. Unlinked items are counted separately. Unlinked items with
-pending intents receive rows. Duplicate links are checked against the entire
-tracker, including IDs outside the selection. The SDK export is
+Omit `--items` to survey the tracker for work that needs attention. The default
+view counts items in agreement and omits their rows. Use `--include-agreement`
+to see the full view, or set `includeAgreement: true` in the SDK options.
+Comma-separated exact pm IDs passed to `--items` always get a row, including
+items in agreement and unlinked items. The tracker-wide views count unlinked
+items separately and show those with pending intents. The identity index checks
+for duplicates across the entire tracker. The SDK export is
 `observeTriage(pmRoot, pm, config, transport, options)`.
 Triage uses the host-linked SDK's pagination and output fitting APIs, verified
 with pm CLI 2026.12.15.
@@ -289,42 +292,58 @@ with pm CLI 2026.12.15.
 | `invalid_identity` | The sync identity index found a duplicate, invalid Azure ID or foreign scope. |
 | `unfinished_intent` | A local sync or resolution marker or a scoped active outbox record remains. |
 | `conflict` | Sync refuses a difference on a witnessed field, including a remote relation removal its additive import cannot apply. |
-| `unavailable` | Azure omitted the requested work item. Check visibility and retry. |
+| `unavailable` | Azure did not return the ID. The work item may be deleted, moved, or hidden from the current token. |
 | `incomplete` | The revision predates a local witness, required Azure fields are absent, field evidence is unusable, or a relation could not be mapped. |
 | `no_base` | The shared agreement base lacks at least one mapped field. |
 | `both_changed` | The remaining differences include fields to pull and fields to push. |
 | `pm_changed` | All remaining differences point from pm to Azure. |
 | `azure_changed` | All remaining differences point from Azure to pm. |
+| `unlinked` | An explicitly selected item has no Azure link or pending intent. |
 | `agreement` | Every mapped field has a base and the current mapped values agree. |
 
 Rows carry the last acknowledged Azure base revision, the number of witnessed
 fields, and any per-field revisions that differ from that base revision. They
 also carry the locally observed native history head hash and the current Azure
-revision where available. Differences list field names. The next command
-inspects the item, retries visibility, opens a scalar decision plan or previews
-an exact-Azure-ID sync. The directions describe per-item reconciliation. Sync
-still checks the graph and write preconditions when planning a change.
+revision where available. Differences list field names. The next command opens
+a scalar decision plan, previews an exact-Azure-ID sync, or inspects the local
+item and its stored Azure coordinates. An unavailable item points to `pm get`
+so the stored URL and revision can be checked. Agreement rows have
+`next_action: null` because no action is needed. Sync still checks the graph
+and write preconditions when planning a change.
 
-Each invocation rereads the selection in `ceil(N / 200)` expanded work-item
-batches, where N counts unique, valid linked IDs selected for reading. A project
-GUID adds one lookup when N is positive and requires Project and Team read access. Both Azure operations are reads,
+Each page rereads the selection, so P pages cost `P × ceil(N / 200)` expanded
+Azure batch reads, plus P project lookups for a project GUID when N is positive,
+where N counts unique, valid linked IDs selected for reading. A GUID lookup
+requires Project and Team read access. Both Azure operations are reads,
 including the HTTP POST to the work-items batch endpoint. Triage takes no write
 lease and leaves authoritative tracker, history and outbox files unchanged.
+
 Rows sort by class then pm ID. The default page limit is 20 and the maximum is
 100, with an SDK whole-row output budget. Totals cover the complete selection.
-`omitted_rows` counts rows still ahead of the page. Rerun the same selection with
-`--after <next_cursor>` to continue. Changes in the evidence invalidate it.
+The omission receipt uses `agreement_rows` with `--include-agreement` for
+agreements hidden by the view, and `remaining_rows` with `--after <next_cursor>`
+for later pages. `omitted_rows`, `has_more` and the cursor apply to the chosen
+view. Continue with the same selection and view. Evidence changes invalidate
+the cursor. A survey where all linked items agree has zero default rows and
+reports the count in `totals.agreement`.
 
 Conflicts and other item findings exit 0. Invalid usage exits 2, a failed read
 or a returned item from another Azure project exits 3, and a stale cursor exits
 4. In TOON, the host may encode arrays and objects as table cells and abbreviate
 an empty omission receipt as `complete`.
 
-On the local contract fixture with 204 linked items, JSON stdout was
-**40,641 bytes and 6 Azure reads** for `refresh-plan`, `sync --dry-run` and
-`resolve-plan` for the one conflicting item. The default triage page was
-**9,776 bytes and 2 Azure reads**, with totals for all 204 and 184 rows left
-for continuation. This excerpt is from its first row:
+Complete JSON stdout on the local contract fixture with 204 linked items and
+three items needing attention:
+
+| Route | Pages | JSON bytes | Azure reads |
+| --- | ---: | ---: | ---: |
+| `refresh-plan`, `sync --dry-run`, and `resolve-plan` for the one conflict | 3 command outputs | 40,641 | 6 |
+| `triage` | 1 | 2,127 | 2 |
+| `triage --include-agreement` | 11 | 88,380 | 22 |
+
+The full view used more bytes and reads than the three-command route. The
+default view finished on its first page and counted 201 agreements in its totals.
+This excerpt is from its first row:
 
 ```toon
 pm_id: fixture-triage-3
@@ -336,8 +355,11 @@ class: conflict
 next_action: pm --pm-path .agents/pm ado resolve-plan --item fixture-triage-3
 ```
 
-Reproduce the measurement after `npm run build` with
-`node --test --test-concurrency=2 --test-name-pattern="^triage measures" test/sync.test.ts`.
+Reproduce the measurement after `npm run build`.
+
+```sh
+node --test --test-concurrency=2 --test-name-pattern="^triage measures" test/sync.test.ts
+```
 
 ## Inspect linked pull requests and pipeline builds
 

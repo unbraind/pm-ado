@@ -5236,7 +5236,7 @@ test("triage partitions all evidence classes, including partial bases, unsafe re
   f.items.get(20)!.rev = 2;
   f.items.get(1)!.relations = [{ rel: "System.LinkTypes.Related", url: `${f.org}/_apis/wit/workItems/20` }];
   const before = authoritativeDigest(f.pmRoot);
-  const { report, stdout } = await triageCli(f, ["--limit", "100"]);
+  const { report, stdout } = await triageCli(f, ["--include-agreement", "--limit", "100"]);
   const source = await f.command("triage", { limit: 100, items: items.map((item) => item.id).join(",") }) as unknown as TriageReport;
   assert.deepEqual(source.rows.map(({ pm_id, class: kind, evidence }) => [pm_id, kind, evidence]),
     report.rows.map(({ pm_id, class: kind, evidence }) => [pm_id, kind, evidence]));
@@ -5248,20 +5248,31 @@ test("triage partitions all evidence classes, including partial bases, unsafe re
   assert.deepEqual(report.rows.slice(0, 5).map((row) => row.pm_id), [11, 12, 16, 8, 9].map((id) => items[id - 1]!.id));
   assert.deepEqual(byId.get(items[3]!.id)?.differing_fields, ["description", "title"]);
   assert.deepEqual(byId.get(items[19]!.id)?.differing_fields, ["relations"]);
-  assert.match(byId.get(items[4]!.id)!.next_action, / get /u,
+  assert.match(byId.get(items[4]!.id)!.next_action!, / get /u,
     "resolve-plan refuses a repeated number even when the other link is in a foreign scope");
   assert.equal(byId.get(items[12]!.id)?.base_fields, 1);
   assert.equal(byId.get(items[14]!.id)?.remote_rev, 1);
   assert.deepEqual(report.totals, { invalid_identity: 5, unfinished_intent: 2, conflict: 2, unavailable: 1, incomplete: 4, no_base: 2,
     both_changed: 1, pm_changed: 1, azure_changed: 1, agreement: 1, selected: 21, unlinked: 1 });
   assert.equal(report.omission_receipt.has_omissions, false);
+  for (const row of report.rows) {
+    if (row.class === "agreement") {
+      assert.equal(row.next_action, null);
+      assert.match(row.evidence, /No action needed/u);
+    }
+    else assert.match(row.next_action!, / (?:get|ado (?:resolve-plan|sync)) /u);
+  }
   assert.equal(report.azure_reads, 1);
   assert.doesNotMatch(stdout, /Remote mixed|Local mixed|Remote conflict|Secret unmapped state|synthetic-token|Triage fixture/u);
   assert.deepEqual(authoritativeDigest(f.pmRoot), before);
   const selected = await triageCli(f, ["--items", `${items[7]!.id}, fixture-unlinked`]);
   assert.equal(selected.report.totals.unlinked, 1);
-  assert.equal(selected.report.rows[0]!.class, "invalid_identity", "an unselected duplicate still invalidates the link");
+  assert.deepEqual(selected.report.rows.map((row) => row.class), ["invalid_identity", "unlinked"],
+    "an unselected duplicate still invalidates the link and an explicitly selected unlinked item gets a row");
   assert.equal(selected.report.azure_reads, 0);
+  const sdkUnlinked = await triageSdk(f, { items: ["fixture-unlinked"] });
+  assert.equal(sdkUnlinked.rows[0]!.class, "unlinked");
+  assert.equal(sdkUnlinked.totals.unlinked, 1);
 });
 
 test("triage matches JSON and TOON, native command contracts and the emitted commands in a no-git tracker", {
@@ -5269,7 +5280,8 @@ test("triage matches JSON and TOON, native command contracts and the emitted com
 }, async (t) => {
   const f = await fixture(t, [triageRemote(1), triageRemote(2, { "System.Title": "New Azure title" }, 2), triageRemote(3, { "System.Title": "Remote conflict" }, 2)]);
   const one = await triageItem(f, 1), two = await triageItem(f, 2), three = await triageItem(f, 3);
-  const four = await triageItem(f, 4);
+  const storedUrl = `${f.org}/_apis/wit/workItems/4`;
+  const four = await triageItem(f, 4, { ado_url: storedUrl });
   await f.pm.update(three.id, { title: "Local conflict" });
   const bin = fixtureNodeOnlyBin(f.root);
   symlinkSync(cli, join(bin, "pm"));
@@ -5296,25 +5308,60 @@ test("triage matches JSON and TOON, native command contracts and the emitted com
   assert.deepEqual(rest, jsonRest);
   assert.deepEqual(runtimeSdk.decodePmTableRows({ rows, encoding }), jsonRows);
   assert.deepEqual(report.rows.map((row) => row.class), ["conflict", "unavailable", "azure_changed", "agreement"]);
-  assert.equal((await f.command("triage")).ok, true);
+  const sourceFull = await f.command("triage", { includeAgreement: true }) as unknown as TriageReport;
+  assert.deepEqual(sourceFull.rows.map((row) => row.class), report.rows.map((row) => row.class));
   assert.ok(f.requests.every((request) => request.method === "POST" && request.path.includes("workitemsbatch")));
   const actions = new Map<string, unknown>();
   for (const row of report.rows) {
-    assert.match(row.next_action, /--pm-path/u);
+    if (row.class === "agreement") {
+      assert.equal(row.next_action, null);
+      continue;
+    }
+    assert.match(row.next_action!, /--pm-path/u);
     const result = await run("/bin/sh", ["-c", `${row.next_action} --json`], { cwd: home, env, timeout: fixtureTestTimeoutMs });
     actions.set(row.class, JSON.parse(result.stdout));
   }
   assert.equal((actions.get("conflict") as { plan: ResolutionPlan }).plan.fields.find((field) => field.field === "title")?.conflict, true);
   assert.deepEqual((actions.get("azure_changed") as SyncCommandResult).plans.map((plan) => [plan.pm_id, plan.import_fields]), [[two.id, ["title"]]]);
-  assert.equal((actions.get("agreement") as { item: { id: string } }).item.id, one.id);
-  assert.deepEqual((actions.get("unavailable") as TriageReport).rows.map((row) => [row.pm_id, row.class]), [[four.id, "unavailable"]]);
+  assert.match(report.rows.find((row) => row.class === "unavailable")!.evidence, /deleted, moved, or hidden from this token/u);
+  const local = (actions.get("unavailable") as { item?: runtimeSdk.ItemMetadata }).item;
+  assert.ok(local, "the emitted command must show the stored Azure coordinates");
+  assert.deepEqual([local.id, local.ado_url, local.ado_rev], [four.id, storedUrl, 1]);
   const help = await f.host(["ado", "triage", "--help"], env);
-  assert.match(help.stdout, /--items[\s\S]*--limit[\s\S]*--after/u);
+  assert.match(help.stdout, /--items[\s\S]*--include-agreement[\s\S]*--limit[\s\S]*--after/u);
   const contract = await f.host(["contracts", "--command", "ado triage", "--json"], env);
   assert.equal(contract.code, 0, `${contract.stdout}\n${contract.stderr}`);
-  for (const flag of ["--items", "--limit", "--after"]) assert.ok(contract.stdout.includes(flag), flag);
+  for (const flag of ["--items", "--include-agreement", "--limit", "--after"]) assert.ok(contract.stdout.includes(flag), flag);
   assert.deepEqual(authoritativeDigest(f.pmRoot), before);
 });
+
+/** Consume every JSON page in the requested view, counting actual Azure requests and bytes. */
+async function measureTriage(f: Awaited<ReturnType<typeof fixture>>, flags: string[], expectedRows: number) {
+  const rows: TriageReport["rows"] = [];
+  let totals: TriageReport["totals"] | undefined;
+  let bytes = 0, calls = 0, pages = 0;
+  let cursor: string | null = null;
+  do {
+    const from = f.requests.length;
+    const { report, stdout } = await triageCli(f, [...flags, ...(cursor === null ? [] : ["--after", cursor])]);
+    const requests = f.requests.slice(from);
+    assert.deepEqual(requests.map((request) => (request.body as { ids: number[] }).ids.length), [200, 4]);
+    assert.equal(report.azure_reads, requests.length);
+    totals ??= report.totals;
+    assert.deepEqual(report.totals, totals);
+    rows.push(...report.rows);
+    bytes += Buffer.byteLength(stdout);
+    calls += requests.length;
+    pages++;
+    assert.equal(report.omitted_rows, expectedRows - rows.length);
+    assert.equal(report.has_more, rows.length < expectedRows);
+    cursor = report.next_cursor;
+    assert.equal(report.has_more, cursor !== null);
+    assert.ok(pages <= Math.ceil(expectedRows / 20) && report.rows.length > 0, "each page must advance");
+  } while (cursor !== null);
+  assert.equal(new Set(rows.map((row) => row.pm_id)).size, expectedRows);
+  return { bytes, calls, pages, rows, totals };
+}
 
 test("triage measures the legacy route and pages a 204-item mixed project with two reads per page", { timeout: fixtureTestTimeoutMs }, async (t) => {
   const f = await fixture(t, Array.from({ length: 204 }, (_, index) => triageRemote(index + 1)));
@@ -5333,29 +5380,36 @@ test("triage measures the legacy route and pages a 204-item mixed project with t
   assert.deepEqual([refresh.code, sync.code, resolve.code], [0, 4, 0], [refresh.stderr, sync.stderr, resolve.stderr].join("\n"));
   const legacyCalls = f.requests.splice(0).length;
   const legacyBytes = [refresh, sync, resolve].reduce((sum, result) => sum + Buffer.byteLength(result.stdout), 0);
-  const first = await triageCli(f);
-  assert.deepEqual(f.requests.map((request) => (request.body as { ids: number[] }).ids.length), [200, 4]);
-  assert.equal(first.report.azure_reads, 2);
   assert.equal(legacyCalls, 6);
-  assert.ok(legacyBytes > Buffer.byteLength(first.stdout));
-  t.diagnostic(JSON.stringify({ legacyCalls, legacyBytes, triageCalls: first.report.azure_reads, triageBytes: Buffer.byteLength(first.stdout) }));
-  t.diagnostic(JSON.stringify(first.report.rows[0]));
-  assert.equal(first.report.rows.length, 20);
-  assert.equal(first.report.omitted_rows, 184);
-  assert.equal(first.report.totals.selected, 204);
-  assert.equal(first.report.totals.agreement, 201);
-  assert.equal(first.report.omission_receipt.has_omissions, true);
-  const second = await triageCli(f, ["--after", first.report.next_cursor!, "--limit", "7"]);
-  assert.deepEqual(second.report.totals, first.report.totals);
-  assert.equal(second.report.omitted_rows, 177);
-  assert.equal(second.report.azure_reads, 2);
-  assert.equal(new Set([...first.report.rows, ...second.report.rows].map((row) => row.pm_id)).size, 27);
+  const defaultView = await measureTriage(f, [], 3);
+  const fullView = await measureTriage(f, ["--include-agreement"], 204);
+  assert.deepEqual(defaultView.rows.map((row) => row.class), ["conflict", "both_changed", "azure_changed"]);
+  assert.deepEqual(fullView.rows.slice(0, 3), defaultView.rows);
+  assert.equal(fullView.rows.filter((row) => row.class === "agreement").length, 201);
+  assert.equal(defaultView.totals?.selected, 204);
+  assert.equal(defaultView.totals?.agreement, 201);
+  assert.deepEqual(defaultView.totals, fullView.totals);
+  assert.equal(defaultView.pages, 1);
+  assert.equal(fullView.pages, 11);
+  assert.ok(defaultView.bytes < legacyBytes);
+  assert.ok(fullView.bytes > legacyBytes);
+  t.diagnostic(JSON.stringify({ legacyCalls, legacyBytes,
+    defaultPages: defaultView.pages, defaultCalls: defaultView.calls, defaultBytes: defaultView.bytes,
+    fullPages: fullView.pages, fullCalls: fullView.calls, fullBytes: fullView.bytes }));
+  t.diagnostic(JSON.stringify(defaultView.rows));
   assert.deepEqual(authoritativeDigest(f.pmRoot), before);
+  const first = await triageSdk(f, { limit: 1 });
+  assert.equal(first.omitted_rows, 2);
+  assert.deepEqual(first.omission_receipt.omitted_field_groups, [
+    { name: "agreement_rows", restore_with: "--include-agreement" },
+    { name: "remaining_rows", restore_with: "--after <next_cursor>" },
+  ]);
+  await assert.rejects(triageSdk(f, { after: first.next_cursor!, includeAgreement: true }), { code: "stale_cursor" });
   f.items.get(204)!.rev++;
-  const stale = await f.host(["ado", "triage", "--after", first.report.next_cursor!, "--json"]);
+  const stale = await f.host(["ado", "triage", "--after", first.next_cursor!, "--json"]);
   assert.equal(stale.code, 4, `${stale.stdout}\n${stale.stderr}`);
   assert.equal(JSON.parse(stale.stdout).code, "stale_cursor");
-  const baseline = await triageSdk(f);
+  const baseline = await triageSdk(f, { limit: 1 });
   await f.pm.update("fixture-triage-204", { description: "Local drift past the page" });
   await assert.rejects(triageSdk(f, { after: baseline.next_cursor! }), { code: "stale_cursor" });
   const callCount = f.requests.length;
@@ -5376,10 +5430,10 @@ test("triage observes active intents without leases, chmod or per-item proof rea
   const mode = statSync(directory).mode;
   const before = authoritativeDigest(f.pmRoot);
   const acquireLockLease = t.mock.fn(runtimeSdk.acquireLockLease);
-  const report = await triageSdk(f, {}, { ...runtimeSdk, acquireLockLease });
+  const report = await triageSdk(f, { includeAgreement: true }, { ...runtimeSdk, acquireLockLease });
   assert.equal(acquireLockLease.mock.callCount(), 0);
   assert.deepEqual(report.rows.map((row) => [row.pm_id, row.class, row.evidence]), [
-    [one.id, "unfinished_intent", "active_outbox"], [two.id, "agreement", "equal_mapped_fields"],
+    [one.id, "unfinished_intent", "active_outbox"], [two.id, "agreement", "Fields agree. No action needed."],
   ]);
   assert.equal(statSync(directory).mode, mode);
   assert.deepEqual(authoritativeDigest(f.pmRoot), before);
@@ -5450,14 +5504,24 @@ test("triage validates selection, the SDK budget and continuation before returni
   delete f.env.ADO_STATUS_MAP;
   await assert.rejects(triageSdk(f, {}, { ...runtimeSdk, resolveQueryCursorStart: undefined! }), { code: "configuration" });
   await assert.rejects(triageSdk(f, { after: "malformed" }), { code: "stale_cursor" });
-  const first = await triageSdk(f, { limit: 1 });
+  const allAgree = await triageCli(f);
+  assert.deepEqual(allAgree.report.rows, []);
+  assert.equal(allAgree.report.totals.selected, 2);
+  assert.equal(allAgree.report.totals.agreement, 2);
+  assert.equal(allAgree.report.omitted_rows, 0);
+  assert.equal(allAgree.report.has_more, false);
+  assert.equal(allAgree.report.next_cursor, null);
+  assert.deepEqual(allAgree.report.omission_receipt.omitted_field_groups, [{ name: "agreement_rows", restore_with: "--include-agreement" }]);
+  const first = await triageSdk(f, { limit: 1, includeAgreement: true });
   await assert.rejects(triageSdk(f, { items: [one.id], after: first.next_cursor! }), { code: "stale_cursor" });
-  const last = await triageSdk(f, { after: first.next_cursor! });
+  await assert.rejects(triageSdk(f, { after: first.next_cursor! }), { code: "stale_cursor" });
+  const last = await triageSdk(f, { after: first.next_cursor!, includeAgreement: true });
   assert.equal(last.rows.length, 1);
   assert.equal(last.omitted_rows, 0);
   assert.equal(last.next_cursor, null);
   assert.deepEqual(last.totals, first.totals);
-  await assert.rejects(triageSdk(f, { scope: { path: "x".repeat(40_000) } }), { code: "output_budget" });
+  const budgetItem = await triageItem(f, 3);
+  await assert.rejects(triageSdk(f, { scope: { path: "x".repeat(40_000) }, items: [budgetItem.id] }), { code: "output_budget" });
 });
 
 test("triage reports unavailable scope and normalizes GUID project reads and aliased statuses", async (t) => {
@@ -5491,7 +5555,7 @@ test("triage keeps unwitnessed graph evidence and malformed certified reads out 
   assert.equal((await triageSdk(f, { items: [one.id] })).rows[0]!.evidence, "unmapped_relations");
   delete f.items.get(1)!.relations;
   await f.pm.update(three.id, { dep: [`id=${unlinked.item.id},kind=related`] });
-  const report = await triageSdk(f);
+  const report = await triageSdk(f, { includeAgreement: true });
   assert.equal(report.rows.find((row) => row.pm_id === two.id)?.class, "invalid_identity");
   assert.equal(report.rows.find((row) => row.pm_id === three.id)?.evidence, "unmapped_relations");
   assert.equal(report.rows.find((row) => row.pm_id === one.id)?.class, "agreement");

@@ -11,7 +11,7 @@ import { ADO_FIELD_MAP, IMPORT_STATE_MAP, indexSyncIdentities, inspectSyncHistor
 import { inspectSyncOutbox } from "./sync-outbox.ts";
 
 const classes = ["invalid_identity", "unfinished_intent", "conflict", "unavailable", "incomplete", "no_base",
-  "both_changed", "pm_changed", "azure_changed", "agreement"] as const;
+  "both_changed", "pm_changed", "azure_changed", "unlinked", "agreement"] as const;
 /** Read the shared mapped field names after extension modules finish loading. */
 function syncFields(): string[] { return [...Object.keys(ADO_FIELD_MAP), "relations"].sort(); }
 const defaultLimit = 20;
@@ -25,6 +25,8 @@ export type TriageClass = typeof classes[number];
 export interface TriageOptions {
   /** Exact pm IDs. Omit to inspect all locally linked items and pending creations. */
   items?: readonly string[];
+  /** Include agreement rows in the tracker-wide view. Explicit selections always include them. */
+  includeAgreement?: boolean;
   /** Row budget, 1..100 (default 20). */
   limit?: number;
   /** Opaque continuation from an unchanged report. */
@@ -47,13 +49,14 @@ export interface TriageRow {
   differing_fields: string[];
   class: TriageClass;
   evidence: string;
-  next_action: string;
+  /** Executable diagnostic, or null when the item agrees and needs no work. */
+  next_action: string | null;
 }
 
 /** Read-only page and complete selection totals, regardless of the row budget. */
 export type TriageReport = {
   ok: true;
-  totals: Record<TriageClass, number> & { selected: number; unlinked: number };
+  totals: Record<TriageClass, number> & { selected: number };
   azure_reads: number;
   rows: TriageRow[];
   omitted_rows: number;
@@ -92,6 +95,7 @@ export class TriageRefusal extends Error {
 /** Declare the report's selection and pagination contract to the host. */
 export const TRIAGE_FLAGS: FlagDefinition[] = [
   { long: "--items", value_type: "string", value_name: "ids", description: "Comma-separated exact pm IDs (default: all linked items)" },
+  { long: "--include-agreement", value_type: "boolean", description: "Include items in agreement in the tracker-wide view" },
   { long: "--limit", value_type: "number", value_name: "n", default: defaultLimit, description: "Maximum rows per page (1..100, default 20)" },
   { long: "--after", value_type: "string", value_name: "cursor", description: "Continue from next_cursor; changed evidence refuses the cursor" },
 ];
@@ -118,14 +122,13 @@ function classify(base: ReadonlySet<string>, directions: ReadonlyMap<string, str
   if (pulls && pushes) return { class: "both_changed", evidence: "pull_and_push" };
   if (pushes) return { class: "pm_changed", evidence: "push_only" };
   if (pulls) return { class: "azure_changed", evidence: "pull_only" };
-  return { class: "agreement", evidence: "equal_mapped_fields" };
+  return { class: "agreement", evidence: "Fields agree. No action needed." };
 }
 
 const driftClasses: ReadonlySet<TriageClass> = new Set(["both_changed", "pm_changed", "azure_changed", "no_base"]);
 
 /** Select one executable, read-only diagnostic at the reported identity. */
 function action(row: Omit<TriageRow, "next_action">, item: ItemMetadata, identityProblems: boolean, foreignId: boolean): string[] {
-  if (row.class === "unavailable") return ["ado", "triage", "--items", row.pm_id];
   const scalar = !foreignId && !row.differing_fields.includes("relations");
   const drift = driftClasses.has(row.class);
   if (scalar && typeof item.ado_org_url === "string" && (row.class === "conflict" || identityProblems && drift)) {
@@ -160,7 +163,7 @@ async function compareItem(
 }
 
 /** Page with the SDK cursor, whole-row budget and omission receipt in both renderings. */
-function paginate(sdk: ReturnType<typeof loadResolutionSdk>, rows: TriageRow[], totals: TriageReport["totals"], azureReads: number,
+function paginate(sdk: ReturnType<typeof loadResolutionSdk>, rows: TriageRow[], totals: TriageReport["totals"], azureReads: number, hiddenAgreement: boolean,
   fingerprint: string, snapshot: string, limit: number, after: string | undefined): TriageReport {
   let start: number;
   try {
@@ -176,8 +179,13 @@ function paginate(sdk: ReturnType<typeof loadResolutionSdk>, rows: TriageRow[], 
         const omitted = rows.length - start - kept.length;
         const cursor = omitted && last ? sdk.encodeQueryCursor(fingerprint, last.pm_id, start + kept.length - 1, snapshot) : null;
         return { ok: true, totals, azure_reads: azureReads, rows: [...kept], omitted_rows: omitted, has_more: omitted > 0, next_cursor: cursor,
-          omission_receipt: sdk.createOutputOmissionReceipt([{ name: "remaining_rows", restore_with: "--after <next_cursor>" }],
-            new Set(omitted ? [] : ["remaining_rows"])) } satisfies TriageReport;
+          omission_receipt: sdk.createOutputOmissionReceipt([
+            { name: "agreement_rows", restore_with: "--include-agreement" },
+            { name: "remaining_rows", restore_with: "--after <next_cursor>" },
+          ], new Set([
+            ...(hiddenAgreement ? [] : ["agreement_rows"]),
+            ...(omitted ? [] : ["remaining_rows"]),
+          ])) } satisfies TriageReport;
       },
     });
     if (fitted.envelope.has_more && !fitted.envelope.next_cursor) throw new TriageRefusal("output_budget");
@@ -206,8 +214,9 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
     const overrides = normalizeStateMaps({ imports: {}, exports: options.maps?.exports ?? {} }, normalization);
     const maps = { imports: defaults.imports, exports: { ...defaults.exports, ...overrides.exports } };
     const scope = sdk.resolvePmCommandScopeArgs(options.scope ?? { path: pmRoot });
+    const includeAgreement = selection !== undefined || options.includeAgreement === true;
     const fingerprint = sdk.createQueryFingerprint("ado triage", [pmRoot, resolutionScopeReference(config), options.items === undefined
-      ? null : [...selection!].sort(compareIds), maps]);
+      ? null : [...selection!].sort(compareIds), maps, includeAgreement]);
     const pending = await inspectSyncOutbox(pmRoot, config, selected);
     const { identities, invalid, foreignIds } = indexSyncIdentities(all, config);
     const ids = new Set(selected.flatMap((item) => {
@@ -230,13 +239,14 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
       }
     }
 
-    const totals = { ...Object.fromEntries(classes.map((key) => [key, 0])) as Record<TriageClass, number>, selected: selected.length, unlinked: 0 };
+    const totals = { ...Object.fromEntries(classes.map((key) => [key, 0])) as Record<TriageClass, number>, selected: selected.length };
     const rows: TriageRow[] = [];
     const reader = { listAllComplete: async () => snapshot };
     for (const item of selected) {
       const intent = item.ado_resolution_intent !== undefined ? "resolution_intent"
         : item.ado_sync_intent !== undefined ? "local_sync_intent" : pending.has(item.id) ? "active_outbox" : undefined;
-      if (item.ado_id === undefined && intent === undefined) { totals.unlinked++; continue; }
+      const unlinked = item.ado_id === undefined && intent === undefined;
+      if (unlinked && selection === undefined) { totals.unlinked++; continue; }
       const history = await inspectSyncHistory(sdk, pmRoot, item, normalization);
       const adoId = coordinate(Number(item.ado_id));
       const remote = adoId === null ? undefined : remoteById.get(adoId);
@@ -244,7 +254,8 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
       const row = { pm_id: item.id, ado_id: adoId, base_rev: null as number | null, base_fields: 0, base_revisions: {} as Record<string, number>,
         local_rev: history.last ? history.last.record_hash ?? sdk.hashHistoryRecord(history.last) : null,
         remote_rev: remote?.rev ?? null, differing_fields: [] as string[] };
-      const blocked: RowEvidence | undefined = identity ? { class: "invalid_identity", evidence: identity }
+      const blocked: RowEvidence | undefined = unlinked ? { class: "unlinked", evidence: "no_azure_link" }
+        : identity ? { class: "invalid_identity", evidence: identity }
         : intent ? { class: "unfinished_intent", evidence: intent } : undefined;
       let evidence: RowEvidence;
       try {
@@ -254,7 +265,7 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
         if (known.size) row.base_rev = coordinate(item.ado_rev);
         row.base_revisions = Object.fromEntries(Object.entries(readBaseRevisions(base)).filter(([field, rev]) => known.has(field) && rev !== row.base_rev));
         if (blocked) evidence = blocked;
-        else if (remote === undefined) evidence = { class: "unavailable", evidence: "azure_omitted_id" };
+        else if (remote === undefined) evidence = { class: "unavailable", evidence: "Azure did not return this ID. It may be deleted, moved, or hidden from this token." };
         else if (typeof remote.fields["System.Title"] !== "string" || typeof remote.fields["System.State"] !== "string") {
           evidence = { class: "incomplete", evidence: "missing_mapped_fields" };
         } else {
@@ -268,13 +279,15 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
       }
       totals[evidence.class]++;
       const observed = { ...row, ...evidence };
-      rows.push({ ...observed, next_action: sdk.renderPmCommand([...scope, ...action(observed, item, invalid.size > 0, foreignIds.has(Number(item.ado_id)))]) });
+      rows.push({ ...observed, next_action: observed.class === "agreement" ? null
+        : sdk.renderPmCommand([...scope, ...action(observed, item, invalid.size > 0, foreignIds.has(Number(item.ado_id)))]) });
     }
     const current = sdk.certifyCompleteListResult(await pm.listAllComplete()).items;
     const localSnapshot = resolutionDigest(all);
     if (localSnapshot !== resolutionDigest([...current].sort((a, b) => compareIds(a.id, b.id)))) throw new TriageRefusal("read_failure");
     rows.sort((a, b) => classes.indexOf(a.class) - classes.indexOf(b.class) || compareIds(a.pm_id, b.pm_id));
-    return paginate(sdk, rows, totals, azureReads, fingerprint, resolutionDigest([localSnapshot, [...pending],
+    const view = includeAgreement ? rows : rows.filter((row) => row.class !== "agreement");
+    return paginate(sdk, view, totals, azureReads, view.length !== rows.length, fingerprint, resolutionDigest([localSnapshot, [...pending],
       rows.map((row) => row.local_rev), [...remoteById].sort(([a], [b]) => a - b)]), limit, options.after);
   } catch (error) {
     if (error instanceof TriageRefusal) throw error;
@@ -291,7 +304,8 @@ export async function runTriageCommand(ctx: CommandHandlerContext) {
     const maps = { imports: stateMap(process.env.ADO_STATUS_MAP, IMPORT_STATE_MAP),
       exports: stateMap(process.env.ADO_EXPORT_STATE_MAP, {}) };
     const items = typeof ctx.options.items === "string" ? ctx.options.items.split(",").map((id) => id.trim()) : undefined;
-    return await observeTriage(ctx.pm_root, ctx.sdk.client, config, previewTransport, { items, maps, scope: ctx.global,
+    const includeAgreement = ctx.options.includeAgreement ?? ctx.options["include-agreement"];
+    return await observeTriage(ctx.pm_root, ctx.sdk.client, config, previewTransport, { items, maps, scope: ctx.global, includeAgreement: includeAgreement === true,
       limit: ctx.options.limit as number | undefined, after: ctx.options.after as string | undefined }, sdk);
   } catch (error) {
     const refusal = error instanceof TriageRefusal ? error : new TriageRefusal("configuration");

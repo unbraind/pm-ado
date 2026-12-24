@@ -3,13 +3,15 @@ import type { PmClient, OutputOmissionReceipt, CommandScope } from "@unbrained/p
 import type { CommandHandlerContext, FlagDefinition } from "@unbrained/pm-cli/sdk/authoring";
 import { type AdoConfig, type AdoTransport } from "./index.ts";
 import { type ResolutionMaps } from "./resolution.ts";
-declare const classes: readonly ["invalid_identity", "unfinished_intent", "conflict", "unavailable", "incomplete", "no_base", "both_changed", "pm_changed", "azure_changed", "agreement"];
+declare const classes: readonly ["invalid_identity", "unfinished_intent", "conflict", "unavailable", "incomplete", "no_base", "both_changed", "pm_changed", "azure_changed", "unlinked", "agreement"];
 /** Mutually exclusive evidence classes, ordered by triage urgency. */
 export type TriageClass = typeof classes[number];
 /** Exact selection and presentation controls for a tracker-bound report. */
 export interface TriageOptions {
     /** Exact pm IDs. Omit to inspect all locally linked items and pending creations. */
     items?: readonly string[];
+    /** Include agreement rows in the tracker-wide view. Explicit selections always include them. */
+    includeAgreement?: boolean;
     /** Row budget, 1..100 (default 20). */
     limit?: number;
     /** Opaque continuation from an unchanged report. */
@@ -31,14 +33,14 @@ export interface TriageRow {
     differing_fields: string[];
     class: TriageClass;
     evidence: string;
-    next_action: string;
+    /** Executable diagnostic, or null when the item agrees and needs no work. */
+    next_action: string | null;
 }
 /** Read-only page and complete selection totals, regardless of the row budget. */
 export type TriageReport = {
     ok: true;
     totals: Record<TriageClass, number> & {
         selected: number;
-        unlinked: number;
     };
     azure_reads: number;
     rows: TriageRow[];

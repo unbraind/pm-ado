@@ -156,8 +156,40 @@ function validateIntent(intent: Intent, item: string, operation: Intent["operati
 }
 
 
+/** Local creation publication determines whether sync checks the recorded owner. */
+function needsCreationRecovery(item: ItemMetadata): boolean {
+  return item.ado_id === undefined || item.ado_sync_base === undefined || item.ado_rev === undefined;
+}
+
+/** Recovery tracks PATCHes at the same linked identity after Azure advances. */
+function matchesAdvancedPatch(intent: Intent, local: ItemMetadata, current: AdoWorkItem | undefined): boolean {
+  return current !== undefined && local.ado_id === intent.remote && !(current.rev <= intent.revision);
+}
+
+/** Both recovery and settlement require a potentially accepted dispatch. */
+function hasPatchOutcome(intent: Intent): boolean {
+  return intent.state === "observed" || intent.state === "dispatched";
+}
+
+/** Identify PATCHes to validate and consider for historical proof. */
+function canRecoverPatch(intent: Intent, local: ItemMetadata): intent is Intent & { base: Values } {
+  const fenced = local.ado_rev !== undefined && (!Number.isSafeInteger(local.ado_rev) || Number(local.ado_rev) > intent.revision);
+  return !fenced && intent.base !== null && intent.state !== "prepared" && intent.state !== "rejected";
+}
+
+/** Preserve the writer's witness checks when inspecting a legacy active record. */
+function readPatchWitnesses(item: ItemMetadata): ReadonlyMap<string, number> {
+  return patchWitnesses(readBase(item, { ...localValues(item, false), relations: [] }, false));
+}
+
+/** Settlement considers only recoverable states whose effects have durable field witnesses. */
+function canSettlePatch(intent: Intent, remote: number, witnesses: ReadonlyMap<string, number>): boolean {
+  return intent.remote === remote && hasPatchOutcome(intent) && allWrittenKeysWitnessed(intent, witnesses);
+}
+
 /** Inspect scoped active intents without leases, chmod, remote proof reads or settlement. */
-export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[]) {
+export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[],
+  remotes: ReadonlyMap<number, AdoWorkItem>) {
   const directory = journalPath(pmRoot);
   const scope = resolutionDigest([config.orgUrl, config.project]);
   const pending = new Map<string, string[]>();
@@ -174,9 +206,13 @@ export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items
     validateIntent(intent, intent.item, intent.operation, scope);
     const item = byId.get(intent.item);
     if (item === undefined) continue;
-    if (intent.operation === "create" && intent.state === "observed" && Number.isSafeInteger(item.ado_rev) &&
-      item.ado_sync_base !== undefined && intent.response !== undefined && Number(item.ado_id) === intent.response.id &&
-      Number(item.ado_rev) >= intent.response.rev) continue;
+    if (intent.operation === "create") {
+      if (!needsCreationRecovery(item)) continue;
+    } else {
+      if (!matchesAdvancedPatch(intent, item, remotes.get(intent.remote)) || !hasPatchOutcome(intent)) continue;
+      const witnesses = readPatchWitnesses(item);
+      if (!canRecoverPatch(intent, item) && !canSettlePatch(intent, intent.remote, witnesses)) continue;
+    }
     pending.set(item.id, [...(pending.get(item.id) ?? []), resolutionDigest(intent)]);
   }
   return pending;
@@ -190,16 +226,18 @@ export class SyncOutbox {
   private readonly author: string;
   private readonly client: AdoClient;
   private readonly observer: SyncObserver | undefined;
+  private readonly dryRun: boolean;
   private readonly patches = new Map<string, Map<string, TrackedPatch>>();
   private migrationAttempts = 0;
   private migrationElapsed = 0;
   private migrationProofElapsed = 0;
   /** Bind the existing real Azure client and tracker to one attributable caller. */
-  constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk: ReturnType<typeof loadResolutionSdk> = loadResolutionSdk()) {
+  constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk: ReturnType<typeof loadResolutionSdk> = loadResolutionSdk(), dryRun = false) {
     this.sdk = sdk;
     this.pmRoot = pmRoot; this.author = author; this.client = client; this.observer = observer;
     this.scope = resolutionDigest([config.orgUrl, config.project]);
     this.project = config.project;
+    this.dryRun = dryRun;
   }
   private readonly project: string;
 
@@ -218,12 +256,12 @@ export class SyncOutbox {
     await this.observer?.({ boundary: "intent", phase: "after", operation: intent.state, item: intent.item });
   }
 
-  /** Harden the private journal directory before every journal read or write. */
+  /** Certify the private journal directory and harden permissions only during applying commands. */
   private async journalDirectory(create = false, archive = false): Promise<string> {
     const directory = archive ? join(await this.journalDirectory(), "settled-patches") : journalPath(this.pmRoot);
     if (create) await mkdir(directory, { recursive: true, mode: 0o700 });
     await certifyJournalDirectory(directory);
-    await chmod(directory, 0o700);
+    if (!this.dryRun) await chmod(directory, 0o700);
     return directory;
   }
 
@@ -310,8 +348,7 @@ export class SyncOutbox {
       if (legacy && (!includeLegacy || this.migrationAttempts >= MIGRATION_MAX_RECORDS || this.migrationElapsed >= MIGRATION_BUDGET_MS)) continue;
       const started = performance.now();
       try {
-        if (intent.remote !== remote || intent.state !== "observed" && intent.state !== "dispatched") continue;
-        if (!allWrittenKeysWitnessed(intent, witnesses)) continue;
+        if (!canSettlePatch(intent, remote, witnesses)) continue;
         validateIntent(intent, item, "patch", this.scope);
         if (name !== this.patchName(intent)) {
           throw new CommandError("Azure outbox PATCH has an invalid filename; preserve it and inspect recovery", EXIT_CODE.conflict);
@@ -428,7 +465,7 @@ export class SyncOutbox {
   /** Recover pending export owners before import/sync can allocate another local identity. */
   async owners(remotes: readonly AdoWorkItem[], locals: readonly ItemMetadata[]): Promise<Map<number, { item: string; creation: CreatedRemote }>> {
     const owners = new Map<number, { item: string; creation: CreatedRemote }>();
-    for (const local of locals.filter((item) => item.ado_id === undefined || item.ado_sync_base === undefined || item.ado_rev === undefined)) {
+    for (const local of locals.filter(needsCreationRecovery)) {
       const name = resolutionDigest([this.scope, local.id, "create", ""]);
       let intent: Intent;
       try {
@@ -481,14 +518,13 @@ export class SyncOutbox {
     for (const { name, intent } of records.sort((left, right) => left.intent.revision - right.intent.revision)) {
       const local = localById.get(intent.item);
       const current = remoteById.get(intent.remote);
-      if (local === undefined || current === undefined || local.ado_id !== intent.remote || current.rev <= intent.revision) continue;
+      if (local === undefined || !matchesAdvancedPatch(intent, local, current)) continue;
       const tracked = this.trackPatch(name, intent, true);
-      if (local.ado_rev !== undefined && (!Number.isSafeInteger(local.ado_rev) || Number(local.ado_rev) > intent.revision) ||
-          intent.base === null || intent.state === "prepared" || intent.state === "rejected") continue;
+      if (!canRecoverPatch(intent, local)) continue;
       validateIntent(intent, local.id, "patch", this.scope);
       let witnesses = witnessesByItem.get(local.id);
       if (witnesses === undefined) {
-        witnesses = patchWitnesses(readBase(local, { ...localValues(local, false), relations: [] }, false));
+        witnesses = readPatchWitnesses(local);
         witnessesByItem.set(local.id, witnesses);
       }
       if (allWrittenKeysWitnessed(intent, witnesses)) continue;

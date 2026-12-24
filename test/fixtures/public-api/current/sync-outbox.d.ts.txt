@@ -37,7 +37,7 @@ export interface CreatedRemote {
 /** Recognize only the reserved complete marker, preserving ordinary user tags. */
 export declare function isProtocolTag(tag: string): boolean;
 /** Inspect scoped active intents without leases, chmod, remote proof reads or settlement. */
-export declare function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[]): Promise<Map<string, string[]>>;
+export declare function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[], remotes: ReadonlyMap<number, AdoWorkItem>): Promise<Map<string, string[]>>;
 /** Serialize shared-tracker effects with SDK leases and atomically persisted private intents. */
 export declare class SyncOutbox {
     private readonly sdk;
@@ -46,18 +46,19 @@ export declare class SyncOutbox {
     private readonly author;
     private readonly client;
     private readonly observer;
+    private readonly dryRun;
     private readonly patches;
     private migrationAttempts;
     private migrationElapsed;
     private migrationProofElapsed;
     /** Bind the existing real Azure client and tracker to one attributable caller. */
-    constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk?: ReturnType<typeof loadResolutionSdk>);
+    constructor(pmRoot: string, author: string, config: AdoConfig, client: AdoClient, observer?: SyncObserver, sdk?: ReturnType<typeof loadResolutionSdk>, dryRun?: boolean);
     private readonly project;
     /** Derive the stable creation marker without exposing local identity in Azure tags. */
     private marker;
     /** Persist through the SDK's atomic file writer, with private file permissions. */
     private save;
-    /** Harden the private journal directory before every journal read or write. */
+    /** Certify the private journal directory and harden permissions only during applying commands. */
     private journalDirectory;
     /** Read settled evidence by identity without enumerating the archive. */
     private archivedIntent;

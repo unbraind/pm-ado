@@ -1,9 +1,9 @@
 import { baseFields, readBaseRevisions } from "./agreement.js";
 import { AdoClient, CommandError, EXIT_CODE, readConfig, STATE_MAP } from "./index.js";
-import { normalizeStateMaps } from "./normalization.js";
+import { normalizeScopeValue, normalizeStateMaps } from "./normalization.js";
 import { previewTransport } from "./preview-transport.js";
 import { loadResolutionSdk, resolutionDigest, resolutionScopeReference } from "./resolution.js";
-import { ADO_FIELD_MAP, IMPORT_STATE_MAP, indexSyncIdentities, inspectSyncHistory, linkedSyncValues, localValues, mergeSyncValues, readBase, remoteScalarValues, remoteValues, removesLocalRelations, stateMap, syncDirection } from "./sync.js";
+import { ADO_FIELD_MAP, IMPORT_STATE_MAP, azureFields, indexSyncIdentities, inspectSyncHistory, linkedSyncValues, localValues, mergeSyncValues, readBase, remoteScalarValues, remoteValues, removesLocalRelations, stateMap, syncDirection } from "./sync.js";
 import { inspectSyncOutbox } from "./sync-outbox.js";
 const classes = ["invalid_identity", "unfinished_intent", "conflict", "unavailable", "incomplete", "no_base",
     "both_changed", "pm_changed", "azure_changed", "unlinked", "agreement"];
@@ -13,7 +13,7 @@ const defaultLimit = 20;
 const maxLimit = 100;
 const tokenBudget = 8_192;
 const remedies = {
-    configuration: "Use an initialized tracker, a host-linked pm SDK with query pagination, and Azure Work Items read credentials.",
+    configuration: "Use an initialized tracker, a host-linked pm SDK with query pagination, Azure Work Items read credentials, and unambiguous ADO_STATUS_MAP and ADO_EXPORT_STATE_MAP mappings.",
     selection: "Use distinct exact pm IDs and a row limit between 1 and 100.",
     read_failure: "Check tracker health and Azure project scope and read access, then rerun triage.",
     stale_cursor: "Run triage again without --after to read the current selection.",
@@ -70,10 +70,10 @@ const driftClasses = new Set(["both_changed", "pm_changed", "azure_changed", "no
 function action(row, item, identityProblems, foreignId) {
     const scalar = !foreignId && !row.differing_fields.includes("relations");
     const drift = driftClasses.has(row.class);
-    if (scalar && typeof item.ado_org_url === "string" && (row.class === "conflict" || identityProblems && drift)) {
+    if (!row.remedy && scalar && typeof item.ado_org_url === "string" && (row.class === "conflict" || identityProblems && drift)) {
         return ["ado", "resolve-plan", "--item", row.pm_id];
     }
-    if (!identityProblems && (row.class === "conflict" || drift)) {
+    if (!identityProblems && !row.remedy && (row.class === "conflict" || drift)) {
         return ["ado", "sync", "--dry-run", "--limit", "1", "--wiql",
             `SELECT [System.Id] FROM WorkItems WHERE [System.Id] = ${row.ado_id}`];
     }
@@ -92,15 +92,23 @@ async function compareItem(item, remote, history, config, maps, normalization, i
         const direction = syncDirection(key, l, r, merged[key], history.foreign, history.owned);
         directions.set(key, key === "relations" && direction === "remote" && removesLocalRelations(l, r) ? "conflict" : direction);
     }
-    return { ...classify(known, directions, relationPlan.unmapped.length > 0 || relationPlan.unmappedLocal.length > 0),
-        differing_fields: [...directions.keys()] };
+    const evidence = classify(known, directions, relationPlan.unmapped.length > 0 || relationPlan.unmappedLocal.length > 0);
+    if (driftClasses.has(evidence.class) && directions.get("status") === "local") {
+        // Both sides are already canonical here. Check only the outbound status.
+        try {
+            azureFields(l, ["status"], maps.exports, false);
+        }
+        catch {
+            return { class: evidence.class, evidence: "missing_export_state_map", differing_fields: [...directions.keys()],
+                remedy: "Inspect the local status with the next command and supply its Azure state in ADO_EXPORT_STATE_MAP." };
+        }
+    }
+    return { ...evidence, differing_fields: [...directions.keys()] };
 }
 /** Page with the SDK cursor, whole-row budget and omission receipt in both renderings. */
 function paginate(sdk, rows, totals, azureReads, hiddenAgreement, fingerprint, snapshot, limit, after) {
     let start;
     try {
-        if (after !== undefined && sdk.decodeQueryCursorState(after, fingerprint).snapshot !== snapshot)
-            throw new TriageRefusal("stale_cursor");
         start = sdk.resolveQueryCursorStart(rows, after, fingerprint, (row) => row.pm_id);
     }
     catch {
@@ -147,17 +155,33 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
         const all = [...snapshot.items].sort((a, b) => compareIds(a.id, b.id));
         const selected = all.filter((item) => selection === undefined || selection.has(item.id));
         if (selection && selected.length !== selection.size)
-            throw new TriageRefusal("selection");
+            throw new TriageRefusal(options.after === undefined ? "selection" : "stale_cursor");
         const settings = await sdk.readSettings(pmRoot);
         const normalization = { sdk, schema: settings.schema, idPrefix: settings.id_prefix };
-        const defaults = normalizeStateMaps({ imports: { ...IMPORT_STATE_MAP, ...options.maps?.imports }, exports: STATE_MAP }, normalization);
-        const overrides = normalizeStateMaps({ imports: {}, exports: options.maps?.exports ?? {} }, normalization);
-        const maps = { imports: defaults.imports, exports: { ...defaults.exports, ...overrides.exports } };
+        let maps;
+        try {
+            const defaults = normalizeStateMaps({ imports: { ...IMPORT_STATE_MAP, ...options.maps?.imports }, exports: STATE_MAP }, normalization);
+            const overrides = normalizeStateMaps({ imports: {}, exports: options.maps?.exports ?? {} }, normalization);
+            maps = { imports: defaults.imports, exports: { ...defaults.exports, ...overrides.exports } };
+        }
+        catch {
+            throw new TriageRefusal("configuration");
+        }
         const scope = sdk.resolvePmCommandScopeArgs(options.scope ?? { path: pmRoot });
         const includeAgreement = selection !== undefined || options.includeAgreement === true;
         const fingerprint = sdk.createQueryFingerprint("ado triage", [pmRoot, resolutionScopeReference(config), options.items === undefined
                 ? null : [...selection].sort(compareIds), maps, includeAgreement]);
-        const pending = await inspectSyncOutbox(pmRoot, config, selected);
+        let cursorSnapshot;
+        if (options.after !== undefined) {
+            try {
+                cursorSnapshot = sdk.decodeQueryCursorState(options.after, fingerprint).snapshot;
+            }
+            catch {
+                throw new TriageRefusal("stale_cursor");
+            }
+            if (cursorSnapshot === undefined)
+                throw new TriageRefusal("stale_cursor");
+        }
         const { identities, invalid, foreignIds } = indexSyncIdentities(all, config);
         const ids = new Set(selected.flatMap((item) => {
             const id = Number(item.ado_id);
@@ -170,14 +194,17 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
             const { name } = await client.resolveProject();
             const batch = await client.getWorkItemsReport([...ids].sort((a, b) => a - b), { relations: true });
             const missing = new Set(batch.missing);
+            const project = normalizeScopeValue(name).toLowerCase();
             for (const remote of batch.items) {
+                const returnedProject = remote.fields?.["System.TeamProject"];
                 if (!ids.has(remote.id) || remoteById.has(remote.id) || missing.has(remote.id) || !coordinate(remote.rev) ||
-                    remote.fields?.["System.TeamProject"] !== name || remote.relations !== undefined && !Array.isArray(remote.relations)) {
+                    typeof returnedProject !== "string" || normalizeScopeValue(returnedProject).toLowerCase() !== project || remote.relations !== undefined && !Array.isArray(remote.relations)) {
                     throw new TriageRefusal("read_failure");
                 }
                 remoteById.set(remote.id, remote);
             }
         }
+        const pending = await inspectSyncOutbox(pmRoot, config, selected, remoteById);
         const totals = { ...Object.fromEntries(classes.map((key) => [key, 0])), selected: selected.length };
         const rows = [];
         const reader = { listAllComplete: async () => snapshot };
@@ -215,9 +242,9 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
                     evidence = { class: "incomplete", evidence: "missing_mapped_fields" };
                 }
                 else {
-                    const compared = await compareItem(item, remote, history, config, maps, normalization, identities, reader, base, known);
-                    evidence = { class: compared.class, evidence: compared.evidence };
-                    row.differing_fields = compared.differing_fields;
+                    const { differing_fields, ...compared } = await compareItem(item, remote, history, config, maps, normalization, identities, reader, base, known);
+                    evidence = compared;
+                    row.differing_fields = differing_fields;
                 }
             }
             catch (error) {
@@ -232,12 +259,16 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
         }
         const current = sdk.certifyCompleteListResult(await pm.listAllComplete()).items;
         const localSnapshot = resolutionDigest(all);
-        if (localSnapshot !== resolutionDigest([...current].sort((a, b) => compareIds(a.id, b.id))))
-            throw new TriageRefusal("read_failure");
+        if (localSnapshot !== resolutionDigest([...current].sort((a, b) => compareIds(a.id, b.id)))) {
+            throw new TriageRefusal(options.after === undefined ? "read_failure" : "stale_cursor");
+        }
         rows.sort((a, b) => classes.indexOf(a.class) - classes.indexOf(b.class) || compareIds(a.pm_id, b.pm_id));
         const view = includeAgreement ? rows : rows.filter((row) => row.class !== "agreement");
-        return paginate(sdk, view, totals, azureReads, view.length !== rows.length, fingerprint, resolutionDigest([localSnapshot, [...pending],
-            rows.map((row) => row.local_rev), [...remoteById].sort(([a], [b]) => a - b)]), limit, options.after);
+        const evidenceSnapshot = resolutionDigest([localSnapshot, [...pending], rows.map((row) => row.local_rev),
+            [...remoteById].sort(([a], [b]) => a - b)]);
+        if (cursorSnapshot !== undefined && cursorSnapshot !== evidenceSnapshot)
+            throw new TriageRefusal("stale_cursor");
+        return paginate(sdk, view, totals, azureReads, view.length !== rows.length, fingerprint, evidenceSnapshot, limit, options.after);
     }
     catch (error) {
         if (error instanceof TriageRefusal)

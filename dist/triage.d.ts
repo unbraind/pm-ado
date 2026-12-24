@@ -16,7 +16,10 @@ export interface TriageOptions {
     limit?: number;
     /** Opaque continuation from an unchanged report. */
     after?: string;
-    /** Native status mapping overrides; CLI callers take these from the environment. */
+    /**
+     * Native status mapping overrides. Set the shell's ADO_STATUS_MAP and
+     * ADO_EXPORT_STATE_MAP to the same overrides before running emitted commands.
+     */
     maps?: Partial<ResolutionMaps>;
     /** Tracker scope for executable commands. SDK callers default to the bound root. */
     scope?: CommandScope;
@@ -35,6 +38,8 @@ export interface TriageRow {
     evidence: string;
     /** Executable diagnostic, or null when the item agrees and needs no work. */
     next_action: string | null;
+    /** Configuration to supply before running an applicable sync preview. */
+    remedy?: string;
 }
 /** Read-only page and complete selection totals, regardless of the row budget. */
 export type TriageReport = {

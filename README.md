@@ -284,6 +284,10 @@ items in agreement and unlinked items. The tracker-wide views count unlinked
 items separately and show those with pending intents. The identity index checks
 for duplicates across the entire tracker. The SDK export is
 `observeTriage(pmRoot, pm, config, transport, options)`.
+If SDK callers pass `maps`, set the same `ADO_STATUS_MAP` and
+`ADO_EXPORT_STATE_MAP` overrides in the shell before using the emitted commands.
+The commands take their mappings from that environment.
+
 Triage uses the host-linked SDK's pagination and output fitting APIs, verified
 with pm CLI 2026.12.15.
 
@@ -309,7 +313,18 @@ a scalar decision plan, previews an exact-Azure-ID sync, or inspects the local
 item and its stored Azure coordinates. An unavailable item points to `pm get`
 so the stored URL and revision can be checked. Agreement rows have
 `next_action: null` because no action is needed. Sync still checks the graph
-and write preconditions when planning a change.
+and write preconditions when planning a change. If a local status to push has
+no Azure mapping, `missing_export_state_map` points to local inspection and a
+remedy naming `ADO_EXPORT_STATE_MAP`. Conflicting status aliases exit 2.
+
+
+Triage counts active PATCH records only when the current linked revision and
+field witnesses make them eligible for sync recovery or archival. A create
+record stays relevant until its local link, base and revision have been
+published. Sync dry runs read the journal and may read Azure revision evidence.
+They leave authoritative tracker and journal files and directory modes intact.
+They take no write lease and archive no records. The pm SDK may maintain
+disposable derived read caches.
 
 Each page rereads the selection, so P pages cost `P × ceil(N / 200)` expanded
 Azure batch reads, plus P project lookups for a project GUID when N is positive,

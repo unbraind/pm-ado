@@ -478,7 +478,7 @@ export async function runSyncCommand(ctx, mode, observer, sdkAnchors) {
         exportStates = stateMap(process.env.ADO_EXPORT_STATE_MAP, STATE_MAP, normalization);
         const states = Object.fromEntries(Object.entries(requestedStates).map(([remote, status]) => [remote, normalizeStatusValue(status, normalization)]));
         const author = sdk.selectImportAuthor(ctx.global.author, settings.author_default);
-        const outbox = new SyncOutbox(ctx.pm_root, author, config, client, observer, sdk);
+        const outbox = new SyncOutbox(ctx.pm_root, author, config, client, observer, sdk, dryRun);
         const initialSnapshot = await pm.listAllComplete();
         const writes = new NativeWriteFence(sdk, ctx.pm_root, author);
         nativeWrites = writes;

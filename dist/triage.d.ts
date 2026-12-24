@@ -38,7 +38,7 @@ export interface TriageRow {
     evidence: string;
     /** Executable diagnostic, or null when the item agrees and needs no work. */
     next_action: string | null;
-    /** Configuration to supply before running an applicable sync preview. */
+    /** What to supply or link before sync can finish the row. */
     remedy?: string;
 }
 /** Read-only page and complete selection totals, regardless of the row budget. */

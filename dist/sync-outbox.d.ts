@@ -36,8 +36,14 @@ export interface CreatedRemote {
 }
 /** Recognize only the reserved complete marker, preserving ordinary user tags. */
 export declare function isProtocolTag(tag: string): boolean;
-/** Inspect scoped active intents without leases, chmod, remote proof reads or settlement. */
-export declare function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[], remotes: ReadonlyMap<number, AdoWorkItem>): Promise<Map<string, string[]>>;
+/**
+ * Inspect scoped active intents without leases, chmod, remote proof reads or settlement.
+ * `strays` names Azure items created for a pm item that now links elsewhere, while no pm item in `linked` owns them.
+ */
+export declare function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[], remotes: ReadonlyMap<number, AdoWorkItem>, linked: ReadonlySet<number>): Promise<{
+    pending: Map<string, string[]>;
+    strays: Map<string, number>;
+}>;
 /** Serialize shared-tracker effects with SDK leases and atomically persisted private intents. */
 export declare class SyncOutbox {
     private readonly sdk;

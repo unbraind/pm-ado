@@ -195,14 +195,18 @@ function maySettlePatch(intent: Intent, item: ItemMetadata): boolean {
   return canSettlePatch(intent, intent.remote, witnesses);
 }
 
-/** Inspect scoped active intents without leases, chmod, remote proof reads or settlement. */
+/**
+ * Inspect scoped active intents without leases, chmod, remote proof reads or settlement.
+ * `strays` names Azure items created for a pm item that now links elsewhere, while no pm item in `linked` owns them.
+ */
 export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items: readonly ItemMetadata[],
-  remotes: ReadonlyMap<number, AdoWorkItem>) {
+  remotes: ReadonlyMap<number, AdoWorkItem>, linked: ReadonlySet<number>) {
   const directory = journalPath(pmRoot);
   const scope = resolutionDigest([config.orgUrl, config.project]);
   const pending = new Map<string, string[]>();
+  const strays = new Map<string, number>();
   try { await certifyJournalDirectory(directory); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return pending; throw error; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { pending, strays }; throw error; }
   const names = await readdir(directory);
   const byId = new Map(items.map((item) => [item.id, item]));
   for (const name of names.filter((entry) => entry.endsWith(".json")).sort()) {
@@ -215,14 +219,17 @@ export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items
     const item = byId.get(intent.item);
     if (item === undefined) continue;
     if (intent.operation === "create") {
-      if (!needsCreationRecovery(item)) continue;
+      if (!needsCreationRecovery(item)) {
+        if (intent.response === undefined || linked.has(intent.response.id)) continue;
+        strays.set(item.id, intent.response.id);
+      }
     } else {
       if (!matchesAdvancedPatch(intent, item, remotes.get(intent.remote)) || !hasPatchOutcome(intent)) continue;
       if (!canRecoverPatch(intent, item) && !maySettlePatch(intent, item)) continue;
     }
     pending.set(item.id, [...(pending.get(item.id) ?? []), resolutionDigest(intent)]);
   }
-  return pending;
+  return { pending, strays };
 }
 
 /** Serialize shared-tracker effects with SDK leases and atomically persisted private intents. */

@@ -320,7 +320,8 @@ remedy naming `ADO_EXPORT_STATE_MAP`. Conflicting status aliases exit 2.
 Triage counts active PATCH records only when the current linked revision and
 field witnesses make them eligible for sync recovery or archival. A create
 record stays relevant until its local link, base and revision have been
-published. Sync dry runs read the journal and may read Azure revision evidence.
+published. If the pm item links elsewhere by then and no pm item owns the
+created work item, the row reports `unlinked_creation` and names its Azure ID. Sync dry runs read the journal and may read Azure revision evidence.
 They leave authoritative tracker and journal files and directory modes intact.
 They take no write lease and archive no records. The pm SDK may maintain
 disposable derived read caches.

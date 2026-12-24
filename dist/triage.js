@@ -204,13 +204,13 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
                 remoteById.set(remote.id, remote);
             }
         }
-        const pending = await inspectSyncOutbox(pmRoot, config, selected, remoteById);
+        const { pending, strays } = await inspectSyncOutbox(pmRoot, config, selected, remoteById, new Set(all.map((item) => Number(item.ado_id))));
         const totals = { ...Object.fromEntries(classes.map((key) => [key, 0])), selected: selected.length };
         const rows = [];
         const reader = { listAllComplete: async () => snapshot };
         for (const item of selected) {
             const intent = item.ado_resolution_intent !== undefined ? "resolution_intent"
-                : item.ado_sync_intent !== undefined ? "local_sync_intent" : pending.has(item.id) ? "active_outbox" : undefined;
+                : item.ado_sync_intent !== undefined ? "local_sync_intent" : strays.has(item.id) ? "unlinked_creation" : pending.has(item.id) ? "active_outbox" : undefined;
             const unlinked = item.ado_id === undefined && intent === undefined;
             if (unlinked && selection === undefined) {
                 totals.unlinked++;
@@ -225,7 +225,9 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
                 remote_rev: remote?.rev ?? null, differing_fields: [] };
             const blocked = unlinked ? { class: "unlinked", evidence: "no_azure_link" }
                 : identity ? { class: "invalid_identity", evidence: identity }
-                    : intent ? { class: "unfinished_intent", evidence: intent } : undefined;
+                    : intent === "unlinked_creation" ? { class: "unfinished_intent", evidence: intent,
+                        remedy: `Azure work item ${strays.get(item.id)} was created for this item, and no pm item links to it. Import it or link it to a pm item.` }
+                        : intent ? { class: "unfinished_intent", evidence: intent } : undefined;
             let evidence;
             try {
                 const base = readBase(item, { ...localValues(item, normalization), relations: [] }, normalization);

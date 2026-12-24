@@ -5605,6 +5605,18 @@ test("triage distinguishes a pending Azure creation from a linked creation recei
       assert.equal(receipt.rows[0]!.class === "unfinished_intent", !published, `${state}: published=${published}`);
     }
   }
+
+  // The item was relinked by hand while its created work item stayed behind.
+  const other = triageRemote(remote.id + 40);
+  f.items.set(other.id, other);
+  await f.setFields(linked.item.id, { ado_id: other.id, ado_sync_base: JSON.stringify({ ...localValues(linked.item), relations: [] }) });
+  writeFileSync(path, JSON.stringify(observed));
+  const stray = (await triageSdk(f, options)).rows[0]!;
+  assert.deepEqual([stray.class, stray.evidence, stray.ado_id], ["unfinished_intent", "unlinked_creation", other.id]);
+  assert.match(stray.remedy!, new RegExp(`^Azure work item ${remote.id} was created`, "u"));
+  assert.match(stray.next_action!, / get /u);
+  await triageItem(f, remote.id);
+  assert.notEqual((await triageSdk(f, options)).rows[0]!.class, "unfinished_intent", "another pm item now owns it");
 });
 
 test("triage keeps interrupted local sync visible while sync still honors its owned field", async (t) => {

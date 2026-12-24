@@ -117,17 +117,21 @@ function maySettlePatch(intent, item) {
     }
     return canSettlePatch(intent, intent.remote, witnesses);
 }
-/** Inspect scoped active intents without leases, chmod, remote proof reads or settlement. */
-export async function inspectSyncOutbox(pmRoot, config, items, remotes) {
+/**
+ * Inspect scoped active intents without leases, chmod, remote proof reads or settlement.
+ * `strays` names Azure items created for a pm item that now links elsewhere, while no pm item in `linked` owns them.
+ */
+export async function inspectSyncOutbox(pmRoot, config, items, remotes, linked) {
     const directory = journalPath(pmRoot);
     const scope = resolutionDigest([config.orgUrl, config.project]);
     const pending = new Map();
+    const strays = new Map();
     try {
         await certifyJournalDirectory(directory);
     }
     catch (error) {
         if (error.code === "ENOENT")
-            return pending;
+            return { pending, strays };
         throw error;
     }
     const names = await readdir(directory);
@@ -144,8 +148,11 @@ export async function inspectSyncOutbox(pmRoot, config, items, remotes) {
         if (item === undefined)
             continue;
         if (intent.operation === "create") {
-            if (!needsCreationRecovery(item))
-                continue;
+            if (!needsCreationRecovery(item)) {
+                if (intent.response === undefined || linked.has(intent.response.id))
+                    continue;
+                strays.set(item.id, intent.response.id);
+            }
         }
         else {
             if (!matchesAdvancedPatch(intent, item, remotes.get(intent.remote)) || !hasPatchOutcome(intent))
@@ -155,7 +162,7 @@ export async function inspectSyncOutbox(pmRoot, config, items, remotes) {
         }
         pending.set(item.id, [...(pending.get(item.id) ?? []), resolutionDigest(intent)]);
     }
-    return pending;
+    return { pending, strays };
 }
 /** Serialize shared-tracker effects with SDK leases and atomically persisted private intents. */
 export class SyncOutbox {

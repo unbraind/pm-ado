@@ -54,7 +54,7 @@ export interface TriageRow {
   evidence: string;
   /** Executable diagnostic, or null when the item agrees and needs no work. */
   next_action: string | null;
-  /** Configuration to supply before running an applicable sync preview. */
+  /** What to supply or link before sync can finish the row. */
   remedy?: string;
 }
 
@@ -261,13 +261,13 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
       }
     }
 
-    const pending = await inspectSyncOutbox(pmRoot, config, selected, remoteById);
+    const { pending, strays } = await inspectSyncOutbox(pmRoot, config, selected, remoteById, new Set(all.map((item) => Number(item.ado_id))));
     const totals = { ...Object.fromEntries(classes.map((key) => [key, 0])) as Record<TriageClass, number>, selected: selected.length };
     const rows: TriageRow[] = [];
     const reader = { listAllComplete: async () => snapshot };
     for (const item of selected) {
       const intent = item.ado_resolution_intent !== undefined ? "resolution_intent"
-        : item.ado_sync_intent !== undefined ? "local_sync_intent" : pending.has(item.id) ? "active_outbox" : undefined;
+        : item.ado_sync_intent !== undefined ? "local_sync_intent" : strays.has(item.id) ? "unlinked_creation" : pending.has(item.id) ? "active_outbox" : undefined;
       const unlinked = item.ado_id === undefined && intent === undefined;
       if (unlinked && selection === undefined) { totals.unlinked++; continue; }
       const history = await inspectSyncHistory(sdk, pmRoot, item, normalization);
@@ -279,6 +279,8 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
         remote_rev: remote?.rev ?? null, differing_fields: [] as string[] };
       const blocked: RowEvidence | undefined = unlinked ? { class: "unlinked", evidence: "no_azure_link" }
         : identity ? { class: "invalid_identity", evidence: identity }
+        : intent === "unlinked_creation" ? { class: "unfinished_intent", evidence: intent,
+          remedy: `Azure work item ${strays.get(item.id)} was created for this item, and no pm item links to it. Import it or link it to a pm item.` }
         : intent ? { class: "unfinished_intent", evidence: intent } : undefined;
       let evidence: RowEvidence;
       try {

@@ -22,6 +22,9 @@ import type {
   PreflightOverrideContext,
 } from "@unbrained/pm-cli/sdk/authoring";
 import { runSyncCommand, SYNC_FLAGS } from "./sync.ts";
+import { runTriageCommand, TRIAGE_FLAGS } from "./triage.ts";
+export { observeTriage, TriageRefusal } from "./triage.ts";
+export type { TriageClass, TriageOptions, TriageRow, TriageReport, TriageRefusalCode } from "./triage.ts";
 import { runRefreshCommand } from "./refresh.ts";
 import { runArtifactCommand } from "./artifacts.ts";
 export { ARTIFACT_LIMITS, ArtifactRefusal, observeArtifactPlan } from "./artifacts.ts";
@@ -1178,6 +1181,14 @@ export default defineExtension({
         { long: "--items", value_type: "string", value_name: "ids", description: "Comma-separated exact linked pm IDs (1..20)" },
       ],
       run: runArtifactCommand,
+    });
+
+    api.registerCommand({
+      name: "ado triage",
+      description: "Summarize linked Azure work-item drift, evidence and next actions without writes",
+      examples: ["pm ado triage --items example-a,example-b --json"],
+      flags: TRIAGE_FLAGS,
+      run: runTriageCommand,
     });
 
     api.registerCommand({

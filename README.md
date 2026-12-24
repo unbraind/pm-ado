@@ -33,7 +33,7 @@ bunx --bun --no-install pm health --strict-exit --full --output-format toon
 For a release check, install the candidate tarball in place of `pm-ado` in the
 npm or Bun install command above and pin `@unbrained/pm-cli@<host-version>`.
 After publication, repeat in a fresh project with `pm-ado@<published-version>`
-and the same host. A successful project install lists all ten `ado` commands.
+and the same host. A successful project install lists all eleven `ado` commands.
 Strict health must then exit 0 with zero warnings. These verdict fields have
 the same values in JSON and TOON.
 
@@ -99,8 +99,8 @@ being linked to a different local item. The same-organization URL check follows
 ## Status
 
 Under `pm ado`, the package registers `validate`, `import`, `export`, `sync`,
-`artifact-plan`, `refresh-plan`, `resolve-plan`, `resolve-apply`, `move-preview`
-and `contract`. The sync commands use the host SDK for item mutations, expanded batch
+`artifact-plan`, `refresh-plan`, `resolve-plan`, `resolve-apply`, `move-preview`,
+`triage` and `contract`. The sync commands use the host SDK for item mutations, expanded batch
 reads, revision-checked updates, typed relation adapters and a dedicated base
 snapshot for per-field three-way reconciliation. Conflicts have structured
 receipts and nonzero exits; dry-run previews perform no item or remote writes.
@@ -201,8 +201,8 @@ Guarded sync requires the SDK module link created by `pm install`. Manually
 removing it produces an explicit dependency refusal; read-only refresh still works.
 
 `ado validate`, `ado contract`, `ado import`, `ado export`, `ado sync`,
-`ado move-preview`, `ado resolve-plan`, `ado resolve-apply`, `ado refresh-plan`
-and `ado artifact-plan` work in plain trackers without git. Network operations
+`ado move-preview`, `ado resolve-plan`, `ado resolve-apply`, `ado refresh-plan`,
+`ado artifact-plan` and `ado triage` work in plain trackers without git. Network operations
 still need Azure configuration. Contract discovery requires an explicit project.
 Release, changelog and GitHub workflows need a git checkout.
 
@@ -268,6 +268,73 @@ remain unavailable. The SDK and CLI never mutate either tracker.
 
 See the [typed SDK example, limits and remedies](docs/sparse-refresh.md). This
 command works in a plain tracker without git and includes every configured status.
+
+## Triage linked work items
+
+```sh
+pm ado triage --pm-path .agents/pm --json
+pm ado triage --pm-path .agents/pm --after '<next_cursor>' --output-format toon
+```
+
+Omit `--items` to survey the tracker. Use comma-separated exact pm IDs to
+narrow the survey, for example `--items fixture-triage-3`. Unlinked items are counted separately. Unlinked items with
+pending intents receive rows. Duplicate links are checked against the entire
+tracker, including IDs outside the selection. The SDK export is
+`observeTriage(pmRoot, pm, config, transport, options)`.
+Triage uses the host-linked SDK's pagination and output fitting APIs, verified
+with pm CLI 2026.12.15.
+
+| Class, in display order | Evidence |
+| --- | --- |
+| `invalid_identity` | The sync identity index found a duplicate, invalid Azure ID or foreign scope. |
+| `unfinished_intent` | A local sync or resolution marker or a scoped active outbox record remains. |
+| `conflict` | Sync refuses a difference on a witnessed field, including a remote relation removal its additive import cannot apply. |
+| `unavailable` | Azure omitted the requested work item. Check visibility and retry. |
+| `incomplete` | The revision predates a local witness, required Azure fields are absent, field evidence is unusable, or a relation could not be mapped. |
+| `no_base` | The shared agreement base lacks at least one mapped field. |
+| `both_changed` | The remaining differences include fields to pull and fields to push. |
+| `pm_changed` | All remaining differences point from pm to Azure. |
+| `azure_changed` | All remaining differences point from Azure to pm. |
+| `agreement` | Every mapped field has a base and the current mapped values agree. |
+
+Rows carry the last acknowledged Azure base revision, the number of witnessed
+fields, and any per-field revisions that differ from that base revision. They
+also carry the locally observed native history head hash and the current Azure
+revision where available. Differences list field names. The next command
+inspects the item, retries visibility, opens a scalar decision plan or previews
+an exact-Azure-ID sync. The directions describe per-item reconciliation. Sync
+still checks the graph and write preconditions when planning a change.
+
+Each invocation rereads the selection in `ceil(N / 200)` expanded work-item
+batches, where N counts unique, valid linked IDs selected for reading. A project
+GUID adds one lookup when N is positive and requires Project and Team read access. Both Azure operations are reads,
+including the HTTP POST to the work-items batch endpoint. Triage takes no write
+lease and leaves authoritative tracker, history and outbox files unchanged.
+Rows sort by class then pm ID. The default page limit is 20 and the maximum is
+100, with an SDK whole-row output budget. Totals cover the complete selection.
+`omitted_rows` counts rows still ahead of the page. Rerun the same selection with
+`--after <next_cursor>` to continue. Changes in the evidence invalidate it.
+
+Conflicts and other item findings exit 0. Invalid usage exits 2, a failed read
+or a returned item from another Azure project exits 3, and a stale cursor exits
+4. In TOON, the host may encode arrays and objects as table cells and abbreviate
+an empty omission receipt as `complete`.
+
+On the local contract fixture with 204 linked items, JSON stdout was
+**40,641 bytes and 6 Azure reads** for `refresh-plan`, `sync --dry-run` and
+`resolve-plan` for the one conflicting item. The default triage page was
+**9,776 bytes and 2 Azure reads**, with totals for all 204 and 184 rows left
+for continuation. This excerpt is from its first row:
+
+```toon
+pm_id: fixture-triage-3
+ado_id: 3
+base_rev: 1
+remote_rev: 2
+differing_fields[1]: title
+class: conflict
+next_action: pm --pm-path .agents/pm ado resolve-plan --item fixture-triage-3
+```
 
 ## Inspect linked pull requests and pipeline builds
 

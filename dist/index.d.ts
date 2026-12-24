@@ -1,4 +1,6 @@
 import type { ExtensionApi, PreflightOverrideContext } from "@unbrained/pm-cli/sdk/authoring";
+export { observeTriage, TriageRefusal } from "./triage.ts";
+export type { TriageClass, TriageOptions, TriageRow, TriageReport, TriageRefusalCode } from "./triage.ts";
 export { ARTIFACT_LIMITS, ArtifactRefusal, observeArtifactPlan } from "./artifacts.ts";
 export type { ArtifactLink, ArtifactPlan, ArtifactRefusalCode, ArtifactRow } from "./artifacts.ts";
 export { compileRefreshPlan, validateRefreshInput, refreshSaved, observeRefreshPlan, RefreshRefusal } from "./refresh.ts";

@@ -5626,7 +5626,15 @@ test("triage distinguishes a pending Azure creation from a linked creation recei
     f.items.set(remote.id, created);
   }
   assert.equal((await triageSdk(f, options)).rows[0]!.evidence, "unlinked_creation");
-  await f.setFields(foreign.id, { ado_org_url: f.org });
+  const second = await f.pm.create({ id: "fixture-second-row", title: "Second row", type: "Task", field: ["ado_id=9001", `ado_org_url=${f.org}`, "ado_project=Project"] });
+  const paged = { items: [linked.item.id, second.item.id], limit: 1 };
+  const cursor = (await triageSdk(f, paged)).next_cursor!;
+  created.rev++;
+  await assert.rejects(triageSdk(f, { ...paged, after: cursor }), { code: "stale_cursor" });
+  created.fields["System.TeamProject"] = undefined;
+  await assert.rejects(triageSdk(f, options), { code: "read_failure" }, "a returned item without its project proves nothing");
+  created.fields["System.TeamProject"] = "Project";
+  await f.setFields(foreign.id, { ado_org_url: f.org, ado_project: "pROJECT" });
   assert.notEqual((await triageSdk(f, options)).rows[0]!.class, "unfinished_intent", "another pm item now owns it");
 });
 

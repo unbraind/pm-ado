@@ -3,7 +3,7 @@ import type { ItemMetadata, PmClient, OutputOmissionReceipt, CommandScope } from
 import type { CommandHandlerContext, FlagDefinition } from "@unbrained/pm-cli/sdk/authoring";
 import { baseFields, readBaseRevisions } from "./agreement.ts";
 import { AdoClient, CommandError, EXIT_CODE, readConfig, STATE_MAP, type AdoConfig, type AdoTransport, type AdoWorkItem } from "./index.ts";
-import { normalizeScopeValue, normalizeStateMaps, type ValueNormalization } from "./normalization.ts";
+import { normalizeScopeValue, normalizeStateMaps, sameScope, type ValueNormalization } from "./normalization.ts";
 import { previewTransport } from "./preview-transport.ts";
 import { loadResolutionSdk, resolutionDigest, resolutionScopeReference, type ResolutionMaps } from "./resolution.ts";
 import { ADO_FIELD_MAP, IMPORT_STATE_MAP, azureFields, indexSyncIdentities, inspectSyncHistory, linkedSyncValues, localValues,
@@ -245,36 +245,31 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
     }));
     let azureReads = 0;
     const client = new AdoClient(config, (...args) => { azureReads++; return request(...args); });
-    const remoteById = new Map<number, AdoWorkItem>();
-    /** Match returned items against the configured project; Azure project names ignore case. */
-    const projectFilter = async () => {
+    /** Read expanded items, refusing anything but complete evidence, and split off those in another project. */
+    const readScoped = async (wanted: ReadonlySet<number>) => {
       const project = normalizeScopeValue((await client.resolveProject()).name).toLowerCase();
-      return (remote: AdoWorkItem) => {
-        const returned = remote.fields?.["System.TeamProject"];
-        return typeof returned === "string" && normalizeScopeValue(returned).toLowerCase() === project;
-      };
-    };
-    if (ids.size) {
-      const inProject = await projectFilter();
-      const batch = await client.getWorkItemsReport([...ids].sort((a, b) => a - b), { relations: true });
-      const missing = new Set(batch.missing);
+      const batch = await client.getWorkItemsReport([...wanted].sort((a, b) => a - b), { relations: true });
+      const seen = new Set(batch.missing);
       for (const remote of batch.items) {
-        if (!ids.has(remote.id) || remoteById.has(remote.id) || missing.has(remote.id) || !coordinate(remote.rev) ||
-            !inProject(remote) || remote.relations !== undefined && !Array.isArray(remote.relations)) {
+        if (!wanted.has(remote.id) || seen.has(remote.id) || !coordinate(remote.rev) || typeof remote.fields?.["System.TeamProject"] !== "string" ||
+            remote.relations !== undefined && !Array.isArray(remote.relations)) {
           throw new TriageRefusal("read_failure");
         }
-        remoteById.set(remote.id, remote);
+        seen.add(remote.id);
       }
-    }
+      // Azure project names ignore case.
+      const inside = batch.items.filter((remote) => normalizeScopeValue(String(remote.fields["System.TeamProject"])).toLowerCase() === project);
+      return { inside: new Map(inside.map((remote) => [remote.id, remote])), moved: batch.items.length - inside.length };
+    };
+    const linked = ids.size ? await readScoped(ids) : undefined;
+    if (linked?.moved) throw new TriageRefusal("read_failure");
+    const remoteById = linked?.inside ?? new Map<number, AdoWorkItem>();
 
-    const { pending, strays } = await inspectSyncOutbox(pmRoot, config, selected, remoteById,
-      new Set(all.filter((item) => invalid.get(item.id) !== "foreign_scope").map((item) => Number(item.ado_id))));
-    if (strays.size) {
-      const inProject = await projectFilter();
-      const { items: found } = await client.getWorkItemsReport([...new Set(strays.values())].sort((a, b) => a - b));
-      const present = new Set(found.filter(inProject).map((remote) => remote.id));
-      for (const [item, id] of strays) if (!present.has(id)) strays.delete(item);
-    }
+    const folded = { ...config, project: config.project.toLowerCase() };
+    const owned = all.filter((item) => sameScope({ ...item, ado_project: String(item.ado_project ?? "").toLowerCase() }, folded, "match"));
+    const { pending, strays } = await inspectSyncOutbox(pmRoot, config, selected, remoteById, new Set(owned.map((item) => Number(item.ado_id))));
+    const created = strays.size ? (await readScoped(new Set(strays.values()))).inside : new Map<number, AdoWorkItem>();
+    for (const [item, id] of strays) if (!created.has(id)) strays.delete(item);
     const totals = { ...Object.fromEntries(classes.map((key) => [key, 0])) as Record<TriageClass, number>, selected: selected.length };
     const rows: TriageRow[] = [];
     const reader = { listAllComplete: async () => snapshot };
@@ -327,7 +322,7 @@ export async function observeTriage(pmRoot: string, pm: Pick<PmClient, "listAllC
     }
     rows.sort((a, b) => classes.indexOf(a.class) - classes.indexOf(b.class) || compareIds(a.pm_id, b.pm_id));
     const view = includeAgreement ? rows : rows.filter((row) => row.class !== "agreement");
-    const evidenceSnapshot = resolutionDigest([localSnapshot, [...pending], [...strays], rows.map((row) => row.local_rev),
+    const evidenceSnapshot = resolutionDigest([localSnapshot, [...pending], [...strays].map(([item, id]) => [item, created.get(id)]), rows.map((row) => row.local_rev),
       [...remoteById].sort(([a], [b]) => a - b)]);
     if (cursorSnapshot !== undefined && cursorSnapshot !== evidenceSnapshot) throw new TriageRefusal("stale_cursor");
     return paginate(sdk, view, totals, azureReads, view.length !== rows.length, fingerprint, evidenceSnapshot, limit, options.after);

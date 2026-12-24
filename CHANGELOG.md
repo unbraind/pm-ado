@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.24 - 2026-12-24
 
 ### Added
 
@@ -14,6 +14,7 @@
 
 ### Dependencies
 
+- Bump the pm-toolchain group with 2 updates ([#234](https://github.com/unbraind/pm-ado/pull/234))
 - Bump the dependencies group across 1 directory with 3 updates ([#220](https://github.com/unbraind/pm-ado/pull/220))
 - Bump the codeql-action group with 2 updates ([#226](https://github.com/unbraind/pm-ado/pull/226))
 - Bump the pm-github-workflows group with 2 updates ([#227](https://github.com/unbraind/pm-ado/pull/227))

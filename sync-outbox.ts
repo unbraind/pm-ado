@@ -161,13 +161,16 @@ export async function inspectSyncOutbox(pmRoot: string, config: AdoConfig, items
   const directory = journalPath(pmRoot);
   const scope = resolutionDigest([config.orgUrl, config.project]);
   const pending = new Map<string, string[]>();
-  let names: string[];
-  try { await certifyJournalDirectory(directory); names = await readdir(directory); }
+  try { await certifyJournalDirectory(directory); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return pending; throw error; }
+  const names = await readdir(directory);
   const byId = new Map(items.map((item) => [item.id, item]));
   for (const name of names.filter((entry) => entry.endsWith(".json")).sort()) {
     const intent = await readIntent(join(directory, name));
-    if (intent === undefined || intent.scope !== scope) continue;
+    if (!intent || typeof intent.scope !== "string" || !/^[a-f0-9]{64}$/u.test(intent.scope)) {
+      throw new CommandError("Azure outbox changed or has unverified scope; reread recovery evidence", EXIT_CODE.conflict);
+    }
+    if (intent.scope !== scope) continue;
     validateIntent(intent, intent.item, intent.operation, scope);
     const item = byId.get(intent.item);
     if (item === undefined) continue;

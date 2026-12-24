@@ -336,6 +336,9 @@ class: conflict
 next_action: pm --pm-path .agents/pm ado resolve-plan --item fixture-triage-3
 ```
 
+Reproduce the measurement after `npm run build` with
+`node --test --test-concurrency=2 --test-name-pattern="^triage measures" test/sync.test.ts`.
+
 ## Inspect linked pull requests and pipeline builds
 
 With `ADO_ORG_URL`, `ADO_PROJECT` and an `ADO_TOKEN` with **Work Items read**,

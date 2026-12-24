@@ -145,8 +145,9 @@ export async function observeTriage(pmRoot, pm, config, request, options = {}, s
             throw new TriageRefusal("selection");
         const settings = await sdk.readSettings(pmRoot);
         const normalization = { sdk, schema: settings.schema, idPrefix: settings.id_prefix };
-        const maps = normalizeStateMaps({ imports: { ...IMPORT_STATE_MAP, ...options.maps?.imports }, exports: STATE_MAP }, normalization);
-        Object.assign(maps.exports, normalizeStateMaps({ imports: {}, exports: options.maps?.exports ?? {} }, normalization).exports);
+        const defaults = normalizeStateMaps({ imports: { ...IMPORT_STATE_MAP, ...options.maps?.imports }, exports: STATE_MAP }, normalization);
+        const overrides = normalizeStateMaps({ imports: {}, exports: options.maps?.exports ?? {} }, normalization);
+        const maps = { imports: defaults.imports, exports: { ...defaults.exports, ...overrides.exports } };
         const scope = sdk.resolvePmCommandScopeArgs(options.scope ?? { path: pmRoot });
         const fingerprint = sdk.createQueryFingerprint("ado triage", [pmRoot, resolutionScopeReference(config), options.items === undefined
                 ? null : [...selection].sort(compareIds), maps]);

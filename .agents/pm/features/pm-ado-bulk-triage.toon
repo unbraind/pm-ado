@@ -6,16 +6,16 @@ status: in_progress
 priority: 3
 tags: []
 created_at: "2026-11-18T15:01:20.468Z"
-updated_at: "2026-12-24T00:49:13.535Z"
-assignee: codex-sol
-claim_principal: codex-sol
+updated_at: "2026-12-24T01:43:34.667Z"
 author: codex-sol
 acceptance_criteria: "Produce a bounded read-only summary that joins stable identities, sparse refresh and conflict decisions with explicit next actions."
 parent: pm-ado-g4v1
-comments[3]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-24T00:25:07.368Z",codex-sol,"Use one expanded batch pass with the sync field, graph and history decisions. Report pending effects and incomplete evidence before agreement, and bind SDK continuations to fresh evidence from both sides."
   "2026-12-24T00:41:32.524Z",codex-sol,"The loopback fixture measured 40,641 JSON stdout bytes and six reads for refresh, sync preview and the one conflict plan; triage returned 9,776 bytes and two reads for the first page with complete totals for 204 linked items. Executed the emitted scalar plan, scoped sync preview and local inspection in a no-git tracker."
   "2026-12-24T00:49:13.534Z",codex-sol,"The nine linked triage cases pass and focused V8 reports 100% lines, branches and functions in triage.ts. Each case failed its own assertion after temporarily breaking its class, scoped command, batching, outbox evidence, project check, output budget, state alias, graph evidence or create-settlement behavior. Restored source and rebuilt before rerunning."
+  "2026-12-24T01:32:38.658Z",codex-sol,"The final journal reader refuses if an active record disappears during lookup or lacks a verifiable scope. A fixture moves the record during the lookup, checks private-file bytes and mode, and verifies that a later read ignores settled archives. The no-git CLI case executes the emitted visibility retry as well as a scalar plan, scoped sync preview and local inspection. Focused V8 has no uncovered ranges in observeTriage or inspectSyncOutbox, and the final linked test passed."
+  "2026-12-24T01:43:33.445Z",codex-sol,"The final linked run passed ten triage tests. A combined 16-case focused run covered the report and extracted identity, graph, direction and journal functions with no uncovered V8 ranges. The interrupted ownership case rejected a mutation that removed sync's owned-field override. All 33 other test files passed serially. The unfiltered sync file reached its 30-minute watchdog at quick seed depth, and the repository's CI-selected sync run passed 369 cases. Typecheck, test build, lint, docstring and duplication passed."
 files[6]{path,scope}:
   index.ts,project
   sync-outbox.ts,project

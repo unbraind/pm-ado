@@ -5269,6 +5269,7 @@ test("triage matches JSON and TOON, native command contracts and the emitted com
 }, async (t) => {
   const f = await fixture(t, [triageRemote(1), triageRemote(2, { "System.Title": "New Azure title" }, 2), triageRemote(3, { "System.Title": "Remote conflict" }, 2)]);
   const one = await triageItem(f, 1), two = await triageItem(f, 2), three = await triageItem(f, 3);
+  const four = await triageItem(f, 4);
   await f.pm.update(three.id, { title: "Local conflict" });
   const bin = fixtureNodeOnlyBin(f.root);
   symlinkSync(cli, join(bin, "pm"));
@@ -5277,7 +5278,7 @@ test("triage matches JSON and TOON, native command contracts and the emitted com
   assert.equal(existsSync(join(f.root, ".git")), false);
   assert.equal(existsSync(join(bin, "git")), false);
   const before = authoritativeDigest(f.pmRoot);
-  const args = ["ado", "triage", "--items", [one.id, two.id, three.id].join(",")];
+  const args = ["ado", "triage", "--items", [one.id, two.id, three.id, four.id].join(",")];
   const json = await f.host([...args, "--json"], env);
   assert.equal(json.code, 0, `${json.stdout}\n${json.stderr}`);
   const toon = await f.host([...args, "--output-format", "toon"], env);
@@ -5294,7 +5295,7 @@ test("triage matches JSON and TOON, native command contracts and the emitted com
   assert.equal(cursor, null);
   assert.deepEqual(rest, jsonRest);
   assert.deepEqual(runtimeSdk.decodePmTableRows({ rows, encoding }), jsonRows);
-  assert.deepEqual(report.rows.map((row) => row.class), ["conflict", "azure_changed", "agreement"]);
+  assert.deepEqual(report.rows.map((row) => row.class), ["conflict", "unavailable", "azure_changed", "agreement"]);
   assert.equal((await f.command("triage")).ok, true);
   assert.ok(f.requests.every((request) => request.method === "POST" && request.path.includes("workitemsbatch")));
   const actions = new Map<string, unknown>();
@@ -5306,6 +5307,7 @@ test("triage matches JSON and TOON, native command contracts and the emitted com
   assert.equal((actions.get("conflict") as { plan: ResolutionPlan }).plan.fields.find((field) => field.field === "title")?.conflict, true);
   assert.deepEqual((actions.get("azure_changed") as SyncCommandResult).plans.map((plan) => [plan.pm_id, plan.import_fields]), [[two.id, ["title"]]]);
   assert.equal((actions.get("agreement") as { item: { id: string } }).item.id, one.id);
+  assert.deepEqual((actions.get("unavailable") as TriageReport).rows.map((row) => [row.pm_id, row.class]), [[four.id, "unavailable"]]);
   const help = await f.host(["ado", "triage", "--help"], env);
   assert.match(help.stdout, /--items[\s\S]*--limit[\s\S]*--after/u);
   const contract = await f.host(["contracts", "--command", "ado triage", "--json"], env);
@@ -5366,7 +5368,10 @@ test("triage observes active intents without leases, chmod or per-item proof rea
   const f = await fixture(t, [triageRemote(1), triageRemote(2)]);
   const one = await triageItem(f, 1), two = await triageItem(f, 2);
   const { path } = legacyBatchIntent(f, one, f.items.get(1)!, 1, "dispatched");
+  const other = legacyBatchIntent(f, one, f.items.get(1)!, 2, "prepared");
   const directory = dirname(path);
+  const scope = resolutionDigest([f.org, "Example"]);
+  writeFileSync(join(directory, "foreign.json"), JSON.stringify({ scope }));
   chmodSync(directory, 0o755);
   const mode = statSync(directory).mode;
   const before = authoritativeDigest(f.pmRoot);
@@ -5383,10 +5388,30 @@ test("triage observes active intents without leases, chmod or per-item proof rea
   const active = readFileSync(path, "utf8");
   writeFileSync(path, active.replace("dispatched", "unproved"));
   await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+  for (const corrupt of [{}, { scope: "unverified" }]) {
+    writeFileSync(path, JSON.stringify(corrupt));
+    await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+  }
   writeFileSync(path, active);
   const settled = join(directory, "settled-patches"); mkdirSync(settled);
-  renameSync(path, join(settled, basename(path)));
+  renameSync(other.path, join(settled, other.name));
+  const readNames = fs.readdir;
+  const archiveDuringRead = t.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {
+    const names = await readNames(...args);
+    if (args[0] === directory) renameSync(path, join(settled, basename(path)));
+    return names;
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
+  } finally {
+    archiveDuringRead.mock.restore();
+    syncBuiltinESMExports();
+  }
   assert.equal((await triageSdk(f)).totals.agreement, 2, "archives are outside the active journal");
+  renameSync(directory, `${directory}-previous`);
+  writeFileSync(directory, "unreadable journal directory");
+  await assert.rejects(triageSdk(f), { code: "read_failure", exitCode: 3 });
 });
 
 test("triage refuses wrong projects and inconsistent batches, preserving authoritative bytes", async (t) => {
@@ -5502,7 +5527,43 @@ test("triage distinguishes a pending Azure creation from a linked creation recei
   f.items.get(remote.id)!.fields["System.TeamProject"] = "Project";
   await f.setFields(linked.item.id, { ado_id: remote.id, ado_rev: remote.rev, ado_org_url: f.org, ado_project: "Project",
     ado_sync_base: JSON.stringify({ ...localValues(linked.item), relations: [] }) });
-  const linkedReport = await triageSdk(f, { items: [linked.item.id] });
+  const options = { items: [linked.item.id] };
+  const linkedReport = await triageSdk(f, options);
   assert.notEqual(linkedReport.rows[0]!.class, "unfinished_intent");
   assert.equal(linkedReport.rows[0]!.ado_id, remote.id);
+  for (const [fields, unset] of [[{ ado_id: 999 }, []], [{ ado_id: remote.id, ado_rev: 0 }, []],
+    [{ ado_rev: remote.rev }, ["ado_sync_base"]], [{}, ["ado_rev"]]] as const) {
+    await f.setFields(linked.item.id, fields, [...unset]);
+    assert.equal((await triageSdk(f, options)).rows[0]!.class, "unfinished_intent");
+  }
+  await f.setFields(linked.item.id, { ado_rev: remote.rev, ado_sync_base: JSON.stringify({ ...localValues(linked.item), relations: [] }) });
+  const path = intentFiles(f).find((candidate) => JSON.parse(readFileSync(candidate, "utf8")).item === linked.item.id)!;
+  const { response: _response, ...withoutResponse } = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify(withoutResponse));
+  assert.equal((await triageSdk(f, options)).rows[0]!.class, "unfinished_intent");
+});
+
+test("triage keeps interrupted local sync visible while sync still honors its owned field", async (t) => {
+  const { f, item } = await importedFixture(t, [triageRemote(1)]);
+  advanceAzureFields(f, 1, { "System.Description": "First Azure edit" });
+  let interrupted = false;
+  const stopped = await f.observed("import", (event) => {
+    if (event.boundary === "local" && event.phase === "after" && event.operation === "update") {
+      interrupted = true;
+      throw new Error("Stopped after the local field update");
+    }
+  });
+  assert.equal(stopped.ok, false);
+  assert.equal(interrupted, true);
+  assert.equal((await f.pm.get(item.id)).item.description, "First Azure edit");
+
+  advanceAzureFields(f, 1, { "System.Description": "Second Azure edit" });
+  const before = authoritativeDigest(f.pmRoot);
+  const triaged = await triageSdk(f);
+  assert.equal(triaged.rows[0]!.class, "unfinished_intent");
+  assert.equal(triaged.rows[0]!.evidence, "local_sync_intent");
+  const sync = await f.command("sync", { dryRun: true });
+  assert.equal(sync.ok, true, JSON.stringify(sync));
+  assert.deepEqual(sync.plans.map((plan) => [plan.import_fields, plan.export_fields]), [[["description"], []]]);
+  assert.deepEqual(authoritativeDigest(f.pmRoot), before);
 });

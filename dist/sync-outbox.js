@@ -86,20 +86,22 @@ export async function inspectSyncOutbox(pmRoot, config, items) {
     const directory = journalPath(pmRoot);
     const scope = resolutionDigest([config.orgUrl, config.project]);
     const pending = new Map();
-    let names;
     try {
         await certifyJournalDirectory(directory);
-        names = await readdir(directory);
     }
     catch (error) {
         if (error.code === "ENOENT")
             return pending;
         throw error;
     }
+    const names = await readdir(directory);
     const byId = new Map(items.map((item) => [item.id, item]));
     for (const name of names.filter((entry) => entry.endsWith(".json")).sort()) {
         const intent = await readIntent(join(directory, name));
-        if (intent === undefined || intent.scope !== scope)
+        if (!intent || typeof intent.scope !== "string" || !/^[a-f0-9]{64}$/u.test(intent.scope)) {
+            throw new CommandError("Azure outbox changed or has unverified scope; reread recovery evidence", EXIT_CODE.conflict);
+        }
+        if (intent.scope !== scope)
             continue;
         validateIntent(intent, intent.item, intent.operation, scope);
         const item = byId.get(intent.item);

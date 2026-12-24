@@ -1,13 +1,39 @@
 id: pm-ado-team-sprint-mapping
 title: Discover team sprint and area mappings before batch moves
-description: ""
+description: Add a read-only Azure DevOps team sprint and area report for planning move previews using the last synced paths of open linked pm items.
 type: Feature
-status: open
+status: in_progress
 priority: 2
 tags: []
 created_at: "2026-11-18T15:01:19.082Z"
-updated_at: "2026-11-18T15:01:19.082Z"
+updated_at: "2026-12-24T05:20:57.690Z"
 author: codex-sol
-acceptance_criteria: Discover team classification paths and date-bounded iterations; expose mapping decisions and revision-bound reviewed batch moves with per-item receipts.
+acceptance_criteria: "The CLI and SDK read two bounded REST 7.1 team settings endpoints with GET and use one certified complete tracker snapshot. JSON and TOON exclude bodies and remote error text.; Current, next, and past sprints with open linked items are visible by default. All metadata and identity samples have documented bounds. Undated sprints and unsupported team fields are explicit.; A POSIX-safe move-preview command targets the current sprint with at most 50 leftover IDs. Typed refusals provide remedies for malformed evidence, permission, missing teams and connectivity.; In-process and installed no-git fixtures cover scope, limits, tracker bytes, shell replay and refusals. Docs, command inventory and current public API fixtures reflect the new surface."
 parent: pm-ado-g4v1
+comments[4]{created_at,author,text}:
+  "2026-12-24T04:25:25.669Z",codex-sol,"Started the CLI and SDK slice. I will follow triage for snapshot scope, refusals, and compact output, and use only fake Azure responses for verification."
+  "2026-12-24T04:34:18.308Z",codex-sol,"Implemented two GETs and one certified SDK snapshot. The report uses inclusive UTC sprint dates, preserves legacy scope matching, caps samples at 50, and emits one type per preview. The fixture suite is checking malformed data, limits, tracker bytes, and replay through a POSIX shell."
+  "2026-12-24T05:10:32.856Z",codex-sol,"The focused coverage gate measured 100 percent statements, lines, branches, and functions for sprints.ts. The installed no-git fixture measured two Azure GETs, 1217 JSON bytes and 744 TOON bytes and replayed the suggested preview through a POSIX shell. Authoritative tracker bytes were identical. The host SDK can publish derived caches during a complete list; pm-ado-sdk-read-without-cache tracks the host capability needed for a fully filesystem-write-free read."
+  "2026-12-24T05:20:55.979Z",codex-sol,"Final verification passed: 173 related regression and compatibility tests, the linked sprint test with 6 passing cases, and 31 break-it mutations. The sprint source measured 100 percent statements, lines, branches, and functions in process. Typecheck, build, build:test, lint, docstring, duplication, and changelog:check passed. Outside-team IDs require the explicit option and are excluded from move suggestions. Preview suggestions also require stored organization provenance and numeric Azure IDs."
+files[14]{path,scope}:
+  contracts.ts,project
+  index.ts,project
+  moves.ts,project
+  normalization.ts,project
+  package.json,project
+  sprints.ts,project
+  test/contracts.test.ts,project
+  test/fixtures/public-api/current/index.d.ts.txt,project
+  test/fixtures/public-api/current/normalization.d.ts.txt,project
+  test/fixtures/public-api/current/sprints.d.ts.txt,project
+  test/helpers/package-runtime.ts,project
+  test/installed-extension-health.test.ts,project
+  test/public-api.test.ts,project
+  test/sprints.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-isolation=none test/sprints.test.ts,project,codex-sol,"2026-12-24T05:02:53.855Z",local_mutation,feat/team-sprints
+docs[3]{path,scope}:
+  docs/move-simulator.md,project
+  docs/team-sprints.md,project
+  README.md,project
 body: ""

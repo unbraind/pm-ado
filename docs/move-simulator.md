@@ -1,5 +1,8 @@
 # Preview area and iteration moves
 
+Use [the team sprint report](team-sprints.md) to find exact iteration and area
+paths and build a preview for open items left in past sprints.
+
 ```sh
 # ADO_ORG_URL and ADO_TOKEN are supplied through the environment.
 # The identity needs Work Items read/write for Azure's validation endpoint.

@@ -1,7 +1,7 @@
 import { assertRawOptionsRefused } from "./helpers/handler-refusal.ts";
 import { authoritativeDigest as snapshot, isRuntimeCacheEntry } from "./helpers/authoritative-digest.ts";
 import { serveOnLoopback, writeJsonResponse, listenOnLoopback, closeServer } from "./helpers/http-fixture.ts";
-import { isolatedPackage, installFixtureExtension, fixtureItemPath, fixtureDirectory, fixtureNodeOnlyBin, packageRoot as repo } from "./helpers/package-runtime.ts";
+import { isolatedPackage, installFixtureExtension, fixtureItemPath, fixtureDirectory, fixtureNodeOnlyBin, fixtureTracker, packageRoot as repo } from "./helpers/package-runtime.ts";
 import { relocateNodePreloads, runCommand as run } from "./helpers/process-fixture.ts";
 /** REST metadata contracts, real host rendering and non-git SDK tracker checks. */
 import assert from "node:assert/strict";
@@ -163,11 +163,7 @@ async function hostFixture(t: test.TestContext) {
     writeJsonResponse(res, response);
   });
   const address = await serveOnLoopback(t, server);
-  const { root, cleanup } = fixtureDirectory("ado-contract-");
-  t.after(cleanup);
-  const pmRoot = join(root, ".agents/pm");
-  const pm = new PmClient({ cwd: root, pmRoot, author: "fixture-agent" });
-  await pm.run("init", { prefix: "fixture" });
+  const { root, pmRoot, pm } = await fixtureTracker(t, "ado-contract-");
   const item = await pm.create({ title: "Synthetic task", type: "Task" });
   installFixtureExtension(pmRoot);
   const noGit = fixtureNodeOnlyBin(root);

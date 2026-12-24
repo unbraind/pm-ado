@@ -38,6 +38,20 @@ export function normalizePriorityValue(value, context) {
 export function normalizeLiteralValue(value) { return value; }
 /** Scope uses the same trimming and organization trailing-slash rule as package configuration writes. */
 export function normalizeScopeValue(value, organization = false) { return organization ? stripTrailingSlashes(value.trim()) : value.trim(); }
+/** Match Azure project names independently of case while retaining their original spelling for requests. */
+export function projectKey(value) { return normalizeScopeValue(value).toLowerCase(); }
+/** Normalize classification separators and reject incomplete or ambiguous path components. */
+export function classificationPath(value) {
+    if (typeof value !== "string" || value.length > 1024 || value.includes("\0"))
+        return undefined;
+    const path = value.replaceAll("/", "\\");
+    return path.split("\\").some((part) => !part.trim() || [".", ".."].includes(part)) ? undefined : path;
+}
+/** Permit HTTPS organization URLs and HTTP loopback fixtures, without embedded credentials. */
+export function isAdoOrganizationUrl(org) {
+    return (org.protocol === "https:" || org.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(org.hostname))
+        && !org.username && !org.password && !org.search && !org.hash;
+}
 /**
  * True when an item's stored Azure scope equals the configured scope after normalization. Every scope check calls
  * this, so sparse refresh, move preview, resolution and sync cannot drift apart.

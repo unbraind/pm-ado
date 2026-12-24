@@ -25,6 +25,9 @@ import { runSyncCommand, SYNC_FLAGS } from "./sync.ts";
 import { runTriageCommand, TRIAGE_FLAGS } from "./triage.ts";
 export { observeTriage, TriageRefusal } from "./triage.ts";
 export type { TriageClass, TriageOptions, TriageRow, TriageReport, TriageRefusalCode } from "./triage.ts";
+import { runSprintsCommand, SPRINT_FLAGS } from "./sprints.ts";
+export { observeSprints, SprintRefusal, SPRINT_LIMITS } from "./sprints.ts";
+export type { SprintOptions, SprintReport, SprintRefusalCode, SprintTimeframe } from "./sprints.ts";
 import { runRefreshCommand } from "./refresh.ts";
 import { runArtifactCommand } from "./artifacts.ts";
 export { ARTIFACT_LIMITS, ArtifactRefusal, observeArtifactPlan } from "./artifacts.ts";
@@ -1189,6 +1192,14 @@ export default defineExtension({
       examples: ["pm ado triage --items example-a,example-b --json"],
       flags: TRIAGE_FLAGS,
       run: runTriageCommand,
+    });
+
+    api.registerCommand({
+      name: "ado sprints",
+      description: "Find a team's sprints, areas and open items left in past sprints",
+      examples: ["pm ado sprints --project Example --team Platform --json"],
+      flags: SPRINT_FLAGS,
+      run: runSprintsCommand,
     });
 
     api.registerCommand({

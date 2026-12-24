@@ -1,5 +1,5 @@
 import { previewTransport } from "./preview-transport.ts";
-import { sameScope, normalizeItemReference, normalizeScopeValue, type ValueNormalization, type ItemReferenceNormalization } from "./normalization.ts";
+import { classificationPath, projectKey, sameScope, normalizeItemReference, normalizeScopeValue, type ValueNormalization, type ItemReferenceNormalization } from "./normalization.ts";
 /** Revision-bound classification previews using the shared contract and Azure's non-saving validator. */
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
 import type { ItemMetadata } from "@unbrained/pm-cli/sdk";
@@ -143,17 +143,18 @@ export async function simulateMove(config: AdoConfig, request: AdoTransport, opt
   try {
     config = { ...config, orgUrl: normalizeScopeValue(config.orgUrl, true), project: normalizeScopeValue(config.project) };
     const paths = [options.areaPath, options.iterationPath].filter((path) => path !== undefined);
-    if (paths.length === 0 || paths.some((path) => typeof path !== "string" || path.length > 1024 || path.split("\\")[0] !== config.project || path.split("\\").some((part) => !part.trim() || [".", ".."].includes(part)))) throw new MoveRefusal("configuration");
+    const project = projectKey(config.project);
+    if (paths.length === 0 || paths.some((path) => typeof path !== "string" || classificationPath(path) !== path || projectKey(path.split("\\")[0]!) !== project)) throw new MoveRefusal("configuration");
     const selectedIds = options.ids.map((id) => normalizeItemReference(id, normalization));
     if (selectedIds.length === 0 || selectedIds.length > MOVE_LIMITS.items || new Set(selectedIds).size !== selectedIds.length) throw new MoveRefusal("selection");
     const selected = selectedIds.map((id) => options.items.find((item) => normalizeItemReference(item.id, normalization) === id));
     if (selected.some((item) => !item || !Number.isSafeInteger(item.ado_id) || Number(item.ado_id) <= 0) || new Set(selected.map((item) => item!.ado_id)).size !== selected.length) throw new MoveRefusal("selection");
     const local = selected as ItemMetadata[];
     /** Compare the same normalized scope for the selected record and potential duplicate identities. */
-    const identityScope = (item: ItemMetadata) => ({ org: normalizeScopeValue(String(item.ado_org_url ?? ""), true), project: normalizeScopeValue(String(item.ado_project ?? "")) });
+    const identityScope = (item: ItemMetadata) => ({ org: normalizeScopeValue(String(item.ado_org_url ?? ""), true), project: projectKey(String(item.ado_project ?? "")) });
     if (local.some((item) => {
       const current = identityScope(item);
-      return !sameScope(item, config, "refuse") || options.items.filter((entry) => {
+      return !sameScope({ ...item, ado_project: current.project }, { ...config, project }, "refuse") || options.items.filter((entry) => {
         if (entry.ado_id !== item.ado_id) return false;
         const candidate = identityScope(entry);
         return candidate.org === current.org && candidate.project === current.project;
@@ -185,7 +186,8 @@ export async function simulateMove(config: AdoConfig, request: AdoTransport, opt
       const after = before ? { area: options.areaPath ?? before.area, iteration: options.iterationPath ?? before.iteration } : null;
       let code: MoveRefusalCode | null = null;
       if (!current) code = "not_found";
-      else if (current.fields["System.TeamProject"] !== config.project || current.fields["System.WorkItemType"] !== type || contract.types[0]!.disabled) code = "field_contract";
+      else if (typeof current.fields["System.TeamProject"] !== "string" || projectKey(current.fields["System.TeamProject"]) !== project ||
+          current.fields["System.WorkItemType"] !== type || contract.types[0]!.disabled) code = "field_contract";
       else {
         const fields = Object.fromEntries([["System.AreaPath", options.areaPath], ["System.IterationPath", options.iterationPath]].filter(([, value]) => value !== undefined));
         if (Object.entries(fields).some(([ref, value]) => {

@@ -43,6 +43,12 @@ export declare function normalizePriorityValue(value: string | number, context?:
 export declare function normalizeLiteralValue(value: string): string;
 /** Scope uses the same trimming and organization trailing-slash rule as package configuration writes. */
 export declare function normalizeScopeValue(value: string, organization?: boolean): string;
+/** Match Azure project names independently of case while retaining their original spelling for requests. */
+export declare function projectKey(value: string): string;
+/** Normalize classification separators and reject incomplete or ambiguous path components. */
+export declare function classificationPath(value: unknown): string | undefined;
+/** Permit HTTPS organization URLs and HTTP loopback fixtures, without embedded credentials. */
+export declare function isAdoOrganizationUrl(org: URL): boolean;
 /**
  * True when an item's stored Azure scope equals the configured scope after normalization. Every scope check calls
  * this, so sparse refresh, move preview, resolution and sync cannot drift apart.

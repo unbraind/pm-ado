@@ -11,6 +11,7 @@ jobs:
   enable-auto-merge:
     if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository_owner == 'unbraind'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # `gh pr merge --auto` needs pull-requests: write to enable auto-merge
     # and contents: write for the squash merge GitHub performs once the
     # required checks pass. Nothing is checked out or executed from the PR.

@@ -17,8 +17,10 @@ history and outbox contents are preserved.
 - `sprints` shows the current sprint, earliest future sprint and past sprints
   with open linked items. `--all` includes the remaining sprints, including
   undated entries. Dates use UTC calendar days and include the finish day.
-  An Azure timeframe must agree with the dates. A partial date range, a
-  contradictory timeframe or overlapping current sprints refuses the report.
+  The dates alone decide the timeframe. Azure's own label follows Azure's clock
+  and has no value for a sprint without dates. Sprints that overlap today, such
+  as two that share a changeover day, are all current. A partial or reversed
+  date range refuses the report.
 - `areas` shows the default area and paths with their include-children settings.
   A custom team field reports `unsupported_team_field` and a remedy. Iteration
   counts remain available in that case.
@@ -35,14 +37,14 @@ history and outbox contents are preserved.
   `unclassified` counts in-scope open links with ambiguous identities or
   missing or malformed paths for an evaluated dimension. A usable path can
   still contribute to its own count.
-- `next` previews an iteration move when the team has a current sprint and
+- `next` previews an iteration move when the team has exactly one current sprint and
   sampled leftovers with a stored organization and numeric Azure ID. It
   preserves tracker scope and uses POSIX shell quoting. Each preview selects
   up to 50 eligible IDs of the first eligible ID's stored Azure type (Task
   if unset).
   The preview checks live type, provenance, permission and process rules.
 
-Each Azure list is limited to 100 records and each reply to 1 MiB before JSON
+Each Azure list is limited to 1,000 records and each reply to 1 MiB before JSON
 decoding. Oversize and incomplete replies return typed refusals. HTTP
 401/403 returns `permission_denied`, HTTP 404 returns `team_not_found` and a
 failed connection returns `network_unavailable`.

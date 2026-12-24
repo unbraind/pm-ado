@@ -5,7 +5,7 @@ import { previewTransport } from "./preview-transport.js";
 import { loadResolutionSdk } from "./resolution.js";
 import { indexSyncIdentities } from "./sync.js";
 /** Bounds for each Azure list/body and each sample of local IDs. */
-export const SPRINT_LIMITS = { rows: 100, responseBytes: 1_048_576, ids: 50 };
+export const SPRINT_LIMITS = { rows: 1_000, responseBytes: 1_048_576, ids: 50 };
 const remedies = {
     configuration: "Supply an initialized tracker, an explicit project and team name, ADO_ORG_URL and a Work Items read token.",
     permission_denied: "Use a token with Work Items read (vso.work) and grant its identity visibility of this project and team.",
@@ -13,7 +13,7 @@ const remedies = {
     network_unavailable: "Restore connectivity to the configured Azure organization and rerun sprints.",
     remote_failure: "Check Azure service availability and retry the team settings reads.",
     invalid_response: "Verify complete REST 7.1 team settings and correct missing, duplicate or contradictory values before retrying.",
-    size_limit: "Use a team with at most 100 configured iterations and 100 field values whose settings replies fit within 1 MiB each.",
+    size_limit: "Use a team with at most 1,000 configured iterations and 1,000 field values whose settings replies fit within 1 MiB each.",
     read_failure: "Restore a healthy tracker with a complete SDK item read and rerun sprints.",
 };
 /** Typed read or configuration failure with an actionable message. */
@@ -34,7 +34,7 @@ export class SprintRefusal extends Error {
 export const SPRINT_FLAGS = [
     { long: "--project", value_type: "string", description: "Explicit Azure project name (required)" },
     { long: "--team", value_type: "string", description: "Explicit Azure team name (required)" },
-    { long: "--all", value_type: "boolean", description: "List every sprint (at most 100)" },
+    { long: "--all", value_type: "boolean", description: "List every sprint (at most 1,000)" },
     { long: "--include-outside-ids", value_type: "boolean", description: "Include up to 50 pm IDs outside the team" },
 ];
 /** Refuse incomplete or contradictory Azure evidence. */
@@ -80,7 +80,7 @@ function date(value) {
 }
 /** Sort report coordinates independently of process locale. */
 function compare(a, b) { return a < b ? -1 : Number(a > b); }
-/** Verify unique iteration identities, paths and one unambiguous current sprint. */
+/** Verify unique iteration identities, paths and complete date ranges. */
 function iterations(reply, project, today) {
     const rows = list(reply.value), ids = new Set(), paths = new Set();
     requireEvidence(reply.count === undefined || reply.count === rows.length);
@@ -95,10 +95,8 @@ function iterations(reply, project, today) {
         const start = date(attributes.startDate), finish = date(attributes.finishDate);
         requireEvidence(start === null ? finish === null : finish !== null && start <= finish);
         const timeframe = !start || !finish ? "undated" : today < start ? "future" : today > finish ? "past" : "current";
-        requireEvidence(attributes.timeFrame === undefined || attributes.timeFrame === timeframe && timeframe !== "undated");
         return { path, start, finish, timeframe };
     });
-    requireEvidence(sprints.filter((sprint) => sprint.timeframe === "current").length <= 1);
     return sprints.sort((a, b) => compare(a.start ?? "\uffff", b.start ?? "\uffff") || compare(a.path, b.path));
 }
 /** Compare canonical paths on segment boundaries for include-children areas. */
@@ -203,15 +201,15 @@ export async function observeSprints(pmRoot, pm, config, request, options, sdk) 
                         type: typeof item.ado_type === "string" && item.ado_type.trim() ? item.ado_type.trim() : "Task" });
             }
         }
-        const current = sprints.find((sprint) => sprint.timeframe === "current");
+        const [current, ambiguous] = sprints.filter((sprint) => sprint.timeframe === "current");
         const upcoming = sprints.find((sprint) => sprint.timeframe === "future");
         const type = sampled.find((item) => item.previewable)?.type, ids = sampled.map((item) => item.id);
         const move = sampled.filter((item) => item.previewable && item.type === type).slice(0, MOVE_LIMITS.items).map((item) => item.id);
-        const next = current && move.length ? sdk.renderPmCommand(["ado", "move-preview", ...sdk.resolvePmCommandScopeArgs(options.scope ?? { path: pmRoot }),
+        const next = current && !ambiguous && move.length ? sdk.renderPmCommand(["ado", "move-preview", ...sdk.resolvePmCommandScopeArgs(options.scope ?? { path: pmRoot }),
             "--project", config.project.trim(), "--items", move.join(","), "--iteration-path", current.path, "--type", type], undefined, "posix") : null;
         return {
             ok: true, paths_from: "last_sync", azure_reads: azureReads, areas, next, unclassified,
-            sprints: options.all ? sprints : sprints.filter((sprint) => sprint === current || sprint === upcoming || sprint.timeframe === "past" && counts.has(sprint.path)),
+            sprints: options.all ? sprints : sprints.filter((sprint) => sprint.timeframe === "current" || sprint === upcoming || sprint.timeframe === "past" && counts.has(sprint.path)),
             open_by_sprint: sprints.filter((sprint) => counts.has(sprint.path)).map((sprint) => ({ path: sprint.path, count: counts.get(sprint.path) })),
             leftovers: { total: pastTotal, ids, truncated: pastTotal > ids.length },
             outside_team: { count: outsideCount, ...(options.includeOutsideIds ? { ids: outside, truncated: outsideCount > outside.length } : {}) },

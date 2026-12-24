@@ -178,6 +178,25 @@ test("sprints handles omitted records, no current sprint and custom team fields 
   assert.equal(legacyOnly.next, null, "preview requires stored organization provenance and numeric Azure IDs");
 });
 
+test("sprints derives timeframes from dates alone and suggests no move between overlapping sprints", async (t) => {
+  const f = await fixture(t);
+  const { data } = f.service;
+  const timeframes = async () => (await f.observe([], { all: true })).sprints.map(({ path, timeframe }) => [path, timeframe]);
+  const labelled = [{ ...old, attributes: { ...old.attributes, timeFrame: "current" } }, active,
+    { ...undated, attributes: { ...undated.attributes, timeFrame: "future" } }];
+  data.iterations = { value: labelled };
+  assert.deepEqual(await timeframes(), [[pastPath, "past"], [activePath, "current"], [undatedPath, "undated"]]);
+  const changeover = { id: "101", path: "Example\\Changeover", attributes: { startDate: "2026-12-24", finishDate: "2027-01-07" } };
+  data.iterations = { value: [changeover, old, active] };
+  const shared = await f.observe([f.linked(1)]);
+  assert.deepEqual(shared.sprints.map(({ path, timeframe }) => [path, timeframe]),
+    [[pastPath, "past"], [activePath, "current"], ["Example\\Changeover", "current"]]);
+  assert.equal(shared.leftovers.total, 1);
+  assert.equal(shared.next, null);
+  data.iterations = { value: [old, active] };
+  assert.match((await f.observe([f.linked(1)])).next!, /move-preview/u);
+});
+
 test("sprints enforces response and ID limits, preserving totals at the exact boundary", async (t) => {
   const f = await fixture(t);
   const { data, overrides } = f.service;
@@ -186,7 +205,7 @@ test("sprints enforces response and ID limits, preserving totals at the exact bo
   const items = Array.from({ length: 51 }, (_, index) => f.linked(index + 1, { ado_type: "Bug" }));
   const outside = Array.from({ length: 51 }, (_, index) => f.linked(index + 52, { ado_area_path: "Example\\Outside" }));
   const report = await f.observe([...items, ...outside], { all: true, includeOutsideIds: true });
-  assert.equal(report.sprints.length, 100);
+  assert.equal(report.sprints.length, SPRINT_LIMITS.rows);
   assert.equal(report.leftovers.total, 51);
   assert.deepEqual(report.leftovers.ids, items.slice(0, 50).map(({ id }) => id));
   assert.equal(report.leftovers.truncated, true);
@@ -197,7 +216,7 @@ test("sprints enforces response and ID limits, preserving totals at the exact bo
   data.iterations = { value: [active, old, undated, ...many] };
   await refuses(f.observe(items), "size_limit");
   data.iterations = { value: [active, old] };
-  data.teamfieldvalues = { ...fieldValues, values: Array.from({ length: 101 }, () => fieldValues.values[0]) };
+  data.teamfieldvalues = { ...fieldValues, values: Array.from({ length: SPRINT_LIMITS.rows + 1 }, () => fieldValues.values[0]) };
   await refuses(f.observe(), "size_limit");
   data.teamfieldvalues = fieldValues;
   const padding = " ".repeat(SPRINT_LIMITS.responseBytes - '{"value":[]}'.length);
@@ -207,7 +226,7 @@ test("sprints enforces response and ID limits, preserving totals at the exact bo
   await refuses(f.observe(), "size_limit");
 });
 
-test("sprints refuses malformed envelopes, contradictory date evidence and ambiguous current sprints", async (t) => {
+test("sprints refuses malformed envelopes, and contradictory date evidence", async (t) => {
   const f = await fixture(t);
   const { data, overrides } = f.service;
   for (const bad of [null, [], {}, { value: "remote-secret" }, { count: "0", value: [] }, { count: 2, value: [old] },
@@ -215,13 +234,11 @@ test("sprints refuses malformed envelopes, contradictory date evidence and ambig
     { value: [{ ...old, path: "Other\\Past" }] }, { value: [{ ...old, path: "Example\\..\\Past" }] },
     { value: [{ ...old, path: `Example\\${"a".repeat(1024)}` }] }, { value: [{ ...old, path: "Example\\\0" }] },
     { value: [old, { ...old, path: "Example\\Also Past" }] }, { value: [old, { ...old, id: "other", path: "example/past" }] },
-    { value: [active, { ...active, id: "overlap", path: "Example\\Overlap" }] }, { value: [{ ...old, attributes: null }] },
+    { value: [{ ...old, attributes: null }] },
     ...[
       { startDate: 25 }, { startDate: "December" }, { startDate: "2026-02-30", finishDate: "2026-03-01" },
       { startDate: "2026-49-01", finishDate: "2026-03-01" }, { startDate: "2026-01-01" },
       { finishDate: "2026-12-24" }, { startDate: "2026-12-02", finishDate: "2026-12-01" },
-      { ...old.attributes, timeFrame: "future" }, { ...old.attributes, timeFrame: 0 }, { ...old.attributes, timeFrame: null },
-      { timeFrame: "undated" }, { timeFrame: "current" },
     ].map((attributes) => ({ value: [{ ...old, attributes }] })),
   ]) {
     data.iterations = bad;

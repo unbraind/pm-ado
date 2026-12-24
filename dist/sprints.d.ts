@@ -5,7 +5,7 @@ import { type AdoConfig, type AdoTransport } from "./index.ts";
 import { loadResolutionSdk } from "./resolution.ts";
 /** Bounds for each Azure list/body and each sample of local IDs. */
 export declare const SPRINT_LIMITS: {
-    readonly rows: 100;
+    readonly rows: 1000;
     readonly responseBytes: 1048576;
     readonly ids: 50;
 };
@@ -22,7 +22,8 @@ export interface SprintOptions {
     /** Observation clock. Defaults to the current UTC date. */
     now?: Date;
 }
-/** Derived from inclusive UTC calendar dates, or undated when both dates are absent. */
+/** Derived only from inclusive UTC calendar dates, or undated when both dates are absent. Azure's own label is not
+ * read: it follows Azure's clock and has no value for an undated sprint. */
 export type SprintTimeframe = "past" | "current" | "future" | "undated";
 type Sprint = {
     path: string;

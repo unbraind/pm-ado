@@ -1,32 +1,33 @@
 id: pm-ado-github-5532dc4b9a65-230
 title: Node 26 Deep release gates fail branch coverage in sync.ts after #228
-description: "GH issue #230: https://github.com/unbraind/pm-ado/issues/230 · author @unbraind · created 2026-12-24T05:33:40Z · updated 2026-12-24T05:33:40Z"
+description: "GH issue #230: https://github.com/unbraind/pm-ado/issues/230 · author @unbraind · state reason completed · created 2026-12-24T05:33:40Z · updated 2026-12-24T09:51:13Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#230","github_author:unbraind"
 created_at: "2026-12-24T05:33:40Z"
-updated_at: "2026-12-24T08:59:02.868Z"
+updated_at: "2026-12-25T07:58:18.425Z"
 deadline: "2026-12-24T00:00:00.000Z"
-closed_at: "2026-12-24T08:59:01.649Z"
-completed_at: "2026-12-24T08:59:01.649Z"
+closed_at: "2026-12-24T09:51:13Z"
+completed_at: "2026-12-24T09:51:13Z"
 author: pm-github
 estimated_minutes: 60
+release: v2026.12.24
 resolution: "Since #228 every linked item has an observed revision before planning starts, so the zero fallback next to the durable revision fence could never apply; it is removed. A deterministic test now covers the fence itself, which only seeded models reached before: ado_rev is lowered below the per-field agreement, Azure returns the older revision, and import, export and sync refuse without any change."
 expected_result: 100 percent branch coverage on Node 26 without exclusions
 actual_result: "The Node 26 branch report has no uncovered branch in this block, and the new test fails when the fence is removed"
 files[2]{path,scope}:
   sync.ts,project
   test/sync.test.ts,project
-close_reason: Fixed the unreachable fallback in sync.ts that Node 26 reported as an uncovered branch
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-24T09:51:13Z; closing PR https://github.com/unbraind/pm-ado/pull/233 (\"Remove an unreachable revision fallback that failed the Node 26 coverage gate\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-24T09:51:13Z; closing PR https://github.com/unbraind/pm-ado/pull/233 (\"Remove an unreachable revision fallback that failed the Node 26 coverage gate\")"
+github_closed_at: "2026-12-24T09:51:13Z"
 github_created_at: "2026-12-24T05:33:40Z"
 github_link_only: false
 github_number: 230
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-24T05:33:40Z"
+github_release: v2026.12.24
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-24T09:51:13Z"
 github_url: "https://github.com/unbraind/pm-ado/issues/230"
 body: "## Observed on main\nAt commit `0092a7489383d627a4603b41854237fbac068259` (merged #228), both Node 26 variants of [CI Deep run 51507934454](https://github.com/unbraind/pm-ado/actions/runs/51507934454) failed the release coverage gate at **99.97% overall branch coverage** (100% required). The report had 100% lines/functions; `sync.ts` had 99.85% branch coverage and `triage.ts` had 100%. This is evidence of a release gate failure, not of an incorrect triage result.\n\n- [Node 26 npm](https://github.com/unbraind/pm-ado/actions/runs/51507934454/job/159182092042), Full npm release gate\n- [Node 26 Bun](https://github.com/unbraind/pm-ado/actions/runs/51507934454/job/159182092085), Full Bun release gate\n\nRecheck with the existing CI Deep release profile on the cited SHA, preserving the full seeded cases and thresholds. The job summary does not identify the uncovered branch ranges; use branch-level coverage data to locate them before deciding whether this is missing behavior coverage or an unreachable path. Separately, the focused triage tests passed 19/19 on Node 24.24 in an isolated checkout of the same commit.\n\n## Acceptance\nIdentify the uncovered `sync.ts` ranges and exercise the reachable cases with assertions on the resulting sync state or refusal. Keep the 100% gate and verify npm and Bun Deep checks on the fixed SHA. No coverage exclusion or skip for a reachable branch."

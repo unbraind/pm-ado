@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Test partly stored closes with pm CLI 2026.12.24 and newer ([pm-ado-close-phase-tests](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/chores/pm-ado-close-phase-tests.toon))
+
 ## 2026.12.25 - 2026-12-25
 
 No changes.

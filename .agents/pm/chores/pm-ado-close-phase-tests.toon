@@ -1,0 +1,25 @@
+id: pm-ado-close-phase-tests
+title: Test partly stored closes with pm CLI 2026.12.24 and newer
+description: "Two history fence tests needed a pm CLI that stores the fields before it refuses the close. Since 2026.12.24 such an update stores nothing, so the tests failed."
+type: Chore
+status: closed
+priority: 1
+tags[2]: sdk,tests
+created_at: "2026-12-25T16:20:55.899Z"
+updated_at: "2026-12-25T16:31:05.303Z"
+deadline: "2026-12-27T00:00:00.000Z"
+closed_at: "2026-12-25T16:23:44.707Z"
+completed_at: "2026-12-25T16:23:44.707Z"
+author: claude-orchestrator
+estimated_minutes: 30
+acceptance_criteria: The three history fence tests with a refused close pass with pm CLI 2026.12.20 and 2026.12.25.
+resolution: The tests write the field phase and the close phase themselves.
+expected_result: The tests with a refused close pass with pm CLI 2026.12.20 and 2026.12.25.
+actual_result: They pass with pm CLI 2026.12.20 and 2026.12.25.
+files[2]{path,scope}:
+  package.json,project
+  test/history-fence.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/history-fence.test.ts,project,900,claude-orchestrator,"2026-12-25T16:20:59.664Z",local_mutation,fix/close-phase-tests-on-atomic-hosts
+close_reason: Changed the history fence tests so that they still cover a partly stored close with pm CLI 2026.12.24 and newer.
+body: "The fence handles a close that was refused after its fields were stored, as hosts below 2026.12.24 do. The tests now write the two phases themselves, so CI still covers the case. Checked with 2026.12.20 and 2026.12.25. On 2026.10.30 and 2026.10.23 the same revision cases fail as on main. On 2026.10.23 the fence reports a conflict for a partly stored close, because that SDK has no bound preview; that is unchanged. The product code does not change."

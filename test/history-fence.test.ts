@@ -57,6 +57,12 @@ async function assertRefusedTitle(f: Awaited<ReturnType<typeof fixture>>, fence:
   assert.equal((await f.pm.get(f.item.id)).item.title, title);
 }
 
+/** Store the fields before the close, as supported hosts below pm CLI 2026.12.24 do. Newer hosts store nothing when the close fails. */
+async function updateInPhases(f: Awaited<ReturnType<typeof fixture>>, id: string, options: Parameters<typeof f.pm.update>[1]) {
+  await f.pm.update(id, { ...options, status: undefined, closeReason: undefined, message: undefined });
+  return f.pm.update(id, options);
+}
+
 /** Commit through an independent OS process so the peer cannot inherit a revision scope. */
 async function peerWrite(pmRoot: string, id: string, options: sdk.PmUpdateActionOptions, mode = "update"): Promise<void> {
   const childEnv: NodeJS.ProcessEnv = { ...process.env, NPM_CONFIG_USERCONFIG: "/dev/null" };
@@ -307,7 +313,7 @@ test("phase ownership refuses swallowed close failures and mismatched pre-close 
             author: "history-agent", op: "restore", mutate: (document) => { document.metadata.title = options.title!; return { changedFields: ["title"] }; } });
           throw new Error("Synthetic failure after non-update peer event");
         }
-        try { return await f.pm.update(id, options); } catch { return undefined; }
+        try { return await updateInPhases(f, id, options); } catch { return undefined; }
       });
       const head = await captureHead(fence, f.item.id);
       await assert.rejects(fence.update(f.item.id, { title: "Owned partial title", status: "closed", closeReason: "Strict close" }, "unverified-phase"), { kind: "sync_conflict" });
@@ -325,7 +331,7 @@ test("owned partial close failures preserve validation errors and reject peer su
       await sdk.writeSettings(f.pmRoot, { ...settings, governance: { ...settings.governance, preset: "custom", close_validation_default: "strict" } });
       let cause: unknown;
       const fence = new Fence(sdk, f.pmRoot, "history-agent", async (id, options) => {
-        try { return await f.pm.update(id, options); }
+        try { return await updateInPhases(f, id, options); }
         catch (error) {
           cause = error;
           if (mode === "peer" || mode === "aba") await peerWrite(f.pmRoot, id, { title: "Peer after failure" });

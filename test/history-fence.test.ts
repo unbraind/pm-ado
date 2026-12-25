@@ -221,7 +221,7 @@ test("primary native errors survive failed diagnostic reads while missing-item c
       const fence = new Fence(sdk, f.pmRoot, "history-agent", async (id, options) => {
         try {
           if (primary === "revision") await peerWrite(f.pmRoot, id, { body: "Unjournalled peer" }, "document");
-          return await f.pm.update(id, options);
+          return await (primary === "partial-close" ? updateInPhases(f, id, options) : f.pm.update(id, options));
         } catch (error) {
           cause = error;
           if (failure === "history") { displaced = historyPath; renameSync(historyPath, `${historyPath}.saved`); mkdirSync(historyPath); }

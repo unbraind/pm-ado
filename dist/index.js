@@ -1013,7 +1013,7 @@ export default defineExtension({
             name: "ado refresh-plan",
             description: "Probe linked Azure revisions and compile costed sparse read batches without writes",
             flags: [
-                { long: "--fields", value_type: "string", description: "Required comma-separated native pm field needs" },
+                { long: "--fields", value_type: "string", value_name: "names", required: true, description: "Comma-separated names of the pm fields that are needed" },
                 { long: "--max-output-bytes", value_type: "number", description: "Complete JSON receipt budget, 1024..1048576 (default 65536)" },
             ],
             run: runRefreshCommand,
@@ -1022,7 +1022,7 @@ export default defineExtension({
             name: "ado resolve-plan",
             description: "Preview revision-bound field decisions; optionally save a core Plan item",
             flags: [
-                { long: "--item", value_type: "string", value_name: "id", description: "Linked pm item to inspect" },
+                { long: "--item", value_type: "string", value_name: "id", required: true, description: "Linked pm item to inspect" },
                 { long: "--save", value_type: "boolean", description: "Store the portable artifact in a core Plan body" },
             ],
             run: (ctx) => runResolutionCommand(ctx, "plan"),
@@ -1040,8 +1040,8 @@ export default defineExtension({
             name: "ado move-preview",
             description: "Validate explicit area/iteration moves without saving; show preserved relation scope changes",
             flags: [
-                { long: "--project", value_type: "string", description: "Explicit Azure project name" },
-                { long: "--items", value_type: "string", description: "Comma-separated exact linked pm IDs (1..50)" },
+                { long: "--project", value_type: "string", value_name: "name", required: true, description: "Azure project name; the configured project is not used" },
+                { long: "--items", value_type: "string", value_name: "ids", required: true, description: "Comma-separated exact linked pm IDs (1..50)" },
                 { long: "--area-path", value_type: "string", description: "Destination area path rooted in the selected project" },
                 { long: "--iteration-path", value_type: "string", description: "Destination iteration path rooted in the selected project" },
                 { long: "--type", value_type: "string", description: "Single type to validate (default Task)" },
@@ -1054,7 +1054,7 @@ export default defineExtension({
             description: "Discover a selected Azure project field/type/state contract without writes",
             examples: ["pm ado contract --project Example --type Task --check-tracker"],
             flags: [
-                { long: "--project", value_name: "name", value_type: "string", description: "Explicit Azure project name or ID (required)" },
+                { long: "--project", value_name: "name", value_type: "string", required: true, description: "Azure project name or ID; the configured project is not used" },
                 { long: "--type", value_name: "name", value_type: "string", description: "Return one work item type; default all project types" },
                 { long: "--check-tracker", value_type: "boolean", description: "Read the complete local tracker through the SDK and check mapped values" },
                 { long: "--expect-fingerprint", value_name: "sha256", value_type: "string", description: "Refuse if the selected remote schema changed" },

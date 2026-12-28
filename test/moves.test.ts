@@ -230,7 +230,8 @@ test("direct move handler refuses non-string selections and guards with typed sh
 test("host refuses malformed options, missing binding/credentials, schema drift and failed SDK reads", async (t) => {
   const f = await host(t), options = { project: "Example", items: f.options.ids.join(","), "iteration-path": "Example\\Release" };
   const before = snapshot(f.pmRoot);
-  for (const changes of [{ project: undefined }, { items: undefined }, { project: " " }, { type: " " }]) {
+  for (const missing of [{ project: undefined }, { items: undefined }]) await assert.rejects(f.command({ ...options, ...missing }), { code: "missing_required_option" });
+  for (const changes of [{ project: " " }, { type: " " }]) {
     const refusal = await f.command({ ...options, ...changes });
     assert.equal(refusal.code, "configuration"); assert.equal(refusal.exit_code, 2);
   }

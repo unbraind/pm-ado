@@ -25,8 +25,8 @@ jobs:
         run: |
           count() { gh api "repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$HEAD_SHA" --jq '
             def changed: (.patch // "+?") | split("\n") | map(select(test("^[-+]")));
-            def names(sign; name): changed | map(select(startswith(sign)) | capture(name).n) | sort;
-            def only(line; name): (changed | all(test("^[-+]\\s*(" + line + ")?\\s*$") and (test("^[-+]\\s*(\"(node|npm|bun|pnpm|yarn|pm)\":|rust-version )") | not))) and names("-"; name) == names("+"; name);
+            def names(sign; name): changed | map(select(startswith(sign)) | capture(name).n);
+            def only(line; name): (changed | all(test("^[-+]\\s*(" + line + ")?\\s*$") and (test("^[-+]\\s*(\"(version|node|npm|bun|pnpm|yarn|pm)\":|(rust-)?version )") | not))) and names("-"; name) == names("+"; name);
             def bump: .filename as $f | if .previous_filename then false
               elif $f | test("^(.*/)?(package-lock\\.json|npm-shrinkwrap\\.json|bun\\.lockb?|Cargo\\.lock)$|^CHANGELOG\\.md$|^selfhost\\.bundle$|^\\.agents/pm/.*\\.(toon|jsonl)$|^\\.agents/pm/merge-receipts/[^/]+\\.json$") then true
               elif $f | test("(^|/)package\\.json$") then only("\"[^\"]+\": \"([~^<>=]*[0-9][^\" ]*|github:[^\" ]+#[0-9a-f]{40})\",?"; "(?<n>\"[^\"]+\")")

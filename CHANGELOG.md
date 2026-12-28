@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Tell pm which options a command needs ([pm-ado-needed-options](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/tasks/pm-ado-needed-options.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 2 updates ([#244](https://github.com/unbraind/pm-ado/pull/244))
+
 ## 2026.12.28 - 2026-12-28
 
 ### Other

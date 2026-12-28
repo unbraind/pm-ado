@@ -201,7 +201,7 @@ test("non-git command previews complete SDK values without remote or authoritati
   const toon = await f.cli(["--project", config.project, "--type", "Task", "--output-format", "toon"]);
   assert.equal(toon.code, 0, toon.stderr); assert.match(toon.stdout, /fingerprint:/u); assert.match(toon.stdout, /preview: true/u);
   assert.deepEqual(snapshot(f.pmRoot), before);
-  const noSelection = await f.cli(["--json"]); assert.equal(noSelection.code, 2); assert.equal(JSON.parse(noSelection.stdout).code, "configuration");
+  const noSelection = await f.cli(["--json"]); assert.equal(noSelection.code, 2); assert.equal(JSON.parse(noSelection.stderr).code, "missing_required_option");
   f.overrides.set("fields", { status: 403, body: "server-secret" });
   const denied = await f.cli(["--project", config.project, "--json"]); assert.equal(denied.code, 3); assert.equal(JSON.parse(denied.stdout).code, "permission_denied");
   assert.doesNotMatch(denied.stdout, /server-secret|synthetic-secret/u);
@@ -229,7 +229,8 @@ test("handler validates configuration, maps and schema pins with typed shell exi
   const f = await hostFixture(t);
   const before = snapshot(f.pmRoot);
   // GH-1665 applies CLI coercion to direct calls; invalid string selections still reach the handler.
-  for (const options of [{}, { project: "" }, { project: " " }, { project: "Example", type: "." }, { project: "Example", expectFingerprint: "7" }, { project: "Example", "expect-fingerprint": "bad" }]) {
+  await assert.rejects(f.command({}), { code: "missing_required_option" });
+  for (const options of [{ project: "" }, { project: " " }, { project: "Example", type: "." }, { project: "Example", expectFingerprint: "7" }, { project: "Example", "expect-fingerprint": "bad" }]) {
     const result = await f.command(options) as { code: string; exit_code: number }; assert.equal(result.code, "configuration"); assert.equal(result.exit_code, 2);
   }
   const invalid = await f.cli(["--project", "Example", "--type", ".", "--json"]);

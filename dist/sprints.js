@@ -32,8 +32,8 @@ export class SprintRefusal extends Error {
 }
 /** CLI selection and presentation flags. */
 export const SPRINT_FLAGS = [
-    { long: "--project", value_type: "string", description: "Explicit Azure project name (required)" },
-    { long: "--team", value_type: "string", description: "Explicit Azure team name (required)" },
+    { long: "--project", value_type: "string", required: true, description: "Azure project name; the configured project is not used" },
+    { long: "--team", value_type: "string", required: true, description: "Azure team name" },
     { long: "--all", value_type: "boolean", description: "List every sprint (at most 1,000)" },
     { long: "--include-outside-ids", value_type: "boolean", description: "Include up to 50 pm IDs outside the team" },
 ];

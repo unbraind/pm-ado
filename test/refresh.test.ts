@@ -158,7 +158,8 @@ test("CLI registration uses host SDK and returns typed refusals without a git ex
     assert.equal((await command({ fields: "title", "max-output-bytes": 65536 })).ok, true);
     assert.equal((await command({ fields: "unknown" })).code, "invalid_input");
     assert.equal((await command({ fields: "title" }, false)).code, "configuration");
-    assert.equal((await command({})).code, "configuration");
+    await assert.rejects(command({}), { code: "missing_required_option" });
+    assert.equal((await command({ fields: " " })).code, "invalid_input");
     delete process.env.ADO_TOKEN;
     assert.equal((await command({ fields: "title" })).code, "configuration");
     process.env.ADO_TOKEN = config.token;

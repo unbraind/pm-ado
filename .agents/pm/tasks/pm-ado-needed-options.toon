@@ -1,0 +1,25 @@
+id: pm-ado-needed-options
+title: Tell pm which options a command needs
+description: "The help called some options required, but the command did not declare them to pm. A call without one reached the package and got a general refusal that names no missing option."
+type: Task
+status: closed
+priority: 2
+tags[2]: agent-ux,help
+created_at: "2026-12-28T14:25:42.610Z"
+updated_at: "2026-12-28T14:25:53.478Z"
+closed_at: "2026-12-28T14:25:52.159Z"
+completed_at: "2026-12-28T14:25:52.159Z"
+author: claude-orchestrator
+estimated_minutes: 25
+acceptance_criteria: pm names a missing option and suggests the call; an empty value still gets the refusal of the package; the exit code stays 2
+resolution: Each option without which the command always refuses is declared as required
+expected_result: A missing option is named with the suggested call
+actual_result: "The option help check finds no gap, and the tests of these commands pass with the refusal of pm"
+files[5]{path,scope}:
+  index.ts,project
+  sprints.ts,project
+  test/contracts.test.ts,project
+  test/moves.test.ts,project
+  test/refresh.test.ts,project
+close_reason: pm knows the options that a command needs
+body: Found with the option help check of the companion in a sweep of all packages.

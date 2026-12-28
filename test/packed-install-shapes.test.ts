@@ -326,7 +326,7 @@ test("packed npm-global, bun-global, npx, bunx, local-bin and copied-extension c
 
       } else {
         await assert.rejects(pm(["ado", "resolve-plan", "--item", created.id]), /configuration[\s\S]*pm install/u);
-        await assert.rejects(pm(["ado", "resolve-plan"]), /Supply --item/u);
+        await assert.rejects(pm(["ado", "resolve-plan"]), /missing_required_option[\s\S]*--item/u);
         await assert.rejects(pm(["ado", "resolve-apply"]), /Supply exactly one/u);
       }
       t.diagnostic(`${shape.name}: ${shape.name === "copied-tracker-extension" ? "read-only refresh succeeds; guarded writes name the missing SDK link" : "4/4 commands and SDK state readback pass"}; lazy resolution checks pass; no git executable`);

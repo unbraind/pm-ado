@@ -1,4 +1,5 @@
 import { authoritativeDigest } from "./helpers/authoritative-digest.ts";
+import { runResolutionCommand } from "../resolution.ts";
 import { testDepth } from "./support/depth.ts";
 import { fixtureTestTimeoutMs, relocateNodePreloads } from "./helpers/process-fixture.ts";
 import { applyFixtureRelation } from "./helpers/relation-fixture.ts";
@@ -1471,6 +1472,11 @@ test("resolution handlers expose typed refusal remedies and core Plan artifacts 
   assert.equal((await f.command("resolve-apply", { artifact: portable })).code, "invalid_plan");
   assert.equal((await f.command("resolve-apply", { artifact: "missing.json" })).code, "apply_failed");
   await assert.rejects(f.command("resolve-plan"), { code: "missing_required_option" });
+  // A caller without the host gets the refusal of the package.
+  const direct = { pm_root: f.pmRoot, args: [], global: {}, options: {}, sdk: { client: f.pm } } as unknown as Parameters<typeof runResolutionCommand>[0];
+  const environment = process.env;
+  process.env = { ...environment, ...f.env };
+  try { assert.match(JSON.stringify(await runResolutionCommand(direct, "plan")), /Supply --item with one linked pm item ID/u); } finally { process.env = environment; }
   assert.equal((await f.command("resolve-apply")).code, "configuration");
   assert.equal((await f.command("resolve-plan", { item: item.id }, { withoutSdk: true })).code, "configuration");
   f.env.ADO_STATUS_MAP = "{";

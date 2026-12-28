@@ -1,5 +1,4 @@
 import { authoritativeDigest } from "./helpers/authoritative-digest.ts";
-import { runResolutionCommand } from "../resolution.ts";
 import { testDepth } from "./support/depth.ts";
 import { fixtureTestTimeoutMs, relocateNodePreloads } from "./helpers/process-fixture.ts";
 import { applyFixtureRelation } from "./helpers/relation-fixture.ts";
@@ -1302,7 +1301,7 @@ test("planning three linked pairs reads the real SDK tracker once", async (t) =>
 });
 
 // Resolution regressions share the real SDK tracker and revision-checking HTTP fixture.
-import { loadResolutionSdk, validateResolutionPlan } from "../resolution.ts";
+import { loadResolutionSdk, validateResolutionPlan, runResolutionCommand } from "../resolution.ts";
 
 /** Bind decisions to the existing non-git tracker and REST transport. */
 function resolver(f: Awaited<ReturnType<typeof fixture>>, observer?: ResolutionObserver) {

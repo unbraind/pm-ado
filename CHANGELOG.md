@@ -2,8 +2,23 @@
 
 ## Unreleased
 
+### Added
+
+- Inspect Azure PR and pipeline links from linked pm items ([pm-ado-artifact-evidence](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/features/pm-ado-artifact-evidence.toon)) (recorded late, declared release v2026.11.19)
+
+### Fixed
+
+- Cover the coverage runner fallback with Node options set ([pm-ado-coverage-node-options](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-coverage-node-options.toon)) (recorded late, declared release v2026.11.20)
+- Daily Release repeats multi-hour sync validation ([pm-ado-release-duration](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-release-duration.toon)) (recorded late, declared release v2026.11.29)
+- Install the pinned release npm into a job-local prefix ([pm-ado-lmey](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-lmey.toon)) (recorded late, declared release v2026.11.19)
+- Node 26 hosted quick gate repeats exhaustive coverage suites past the job deadline ([pm-ado-node26-timeout](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-node26-timeout.toon)) (recorded late, declared release v2026.11.17)
+- Scheduled GitHub sync privacy preflight refuses the plan over absolute host paths in a mirrored item comment ([pm-ado-z51z](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-z51z.toon)) (recorded late, declared release v2026.11.25)
+
 ### Other
 
+- Adopt pm-cli 2026.11.24 host-aligned SDK behaviour ([pm-ado-sdk-host-alignment-1122](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/chores/pm-ado-sdk-host-alignment-1122.toon)) (recorded late, declared release v2026.11.25)
+- Close delivered pm items and reserve in progress for active work (2026-10-24) ([pm-ado-rku1](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/chores/pm-ado-rku1.toon)) (recorded late, declared release v2026.10.26)
+- Use the unbrained commit identity ([pm-ado-identity-unbrained](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/chores/pm-ado-identity-unbrained.toon)) (recorded late, declared release v2026.11.20)
 - Tell pm which options a command needs ([pm-ado-needed-options](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/tasks/pm-ado-needed-options.toon))
 
 ### Dependencies

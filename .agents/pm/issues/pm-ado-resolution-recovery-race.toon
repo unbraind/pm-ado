@@ -2,11 +2,11 @@ id: pm-ado-resolution-recovery-race
 title: Investigate intermittent same-decision recovery writer failure under coverage load
 description: "PR 91 serial release validation observed the unchanged test resolution recovery serializes two writers using the same prepared decision fail during the Bun V8 coverage suite. The same test passed in the earlier npm suite and passes a focused retry, so the underlying interleaving remains unresolved. This is separate from the fixture preload and closeout provenance review fixes. Preserve the original failure and do not weaken writer safety assertions to mask it."
 type: Issue
-status: in_progress
+status: open
 priority: 2
 tags[3]: concurrency,recovery,testing
 created_at: "2026-11-08T08:03:32.358Z"
-updated_at: "2026-11-24T23:31:45.542Z"
+updated_at: "2026-12-28T15:55:44.038Z"
 author: codex-agent
 acceptance_criteria: "Capture the exact failing assertion and refusal values; reproduce the relevant interleaving with real native trackers under coverage; determine whether production recovery or the acceptance oracle is wrong; preserve one remote PATCH, at least one accepted writer, deterministic replay and unchanged coverage thresholds."
 comments[12]{created_at,author,text}:

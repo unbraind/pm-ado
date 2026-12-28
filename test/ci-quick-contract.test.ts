@@ -140,5 +140,6 @@ test("unrecognised npm flags cannot hide a coverage alias from the quick contrac
 test("PR validation and the release gate both run canonical quality checks before build", () => {
   const expected = ["tsc --noEmit", "node scripts/lint.ts", "node scripts/duplication-gate.ts", "tsc"];
   assert.deepEqual(commands("ci:quick").slice(0, expected.length), expected);
-  assert.deepEqual(commands("release:check").slice(0, expected.length), expected);
+  // Only the release gate begins with the tracker health check; the workflow runs it for a pull request.
+  assert.deepEqual(commands("release:check").slice(0, expected.length + 1), ["pm health --strict-exit --require-merge-drivers", ...expected]);
 });

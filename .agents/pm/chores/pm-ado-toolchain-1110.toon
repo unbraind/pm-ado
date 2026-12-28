@@ -2,12 +2,18 @@ id: pm-ado-toolchain-1110
 title: Separate create and update import contracts for SDK 2026.11.6
 description: "Adapt https://github.com/unbraind/pm-ado/pull/97 and issue 98 without weakening null-clear or import behavior."
 type: Chore
-status: in_progress
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#97","gh:unbraind/pm-ado#98"
 created_at: "2026-11-10T12:41:13.918Z"
-updated_at: "2026-12-08T10:34:44.508Z"
+updated_at: "2026-12-28T15:55:38.321Z"
+closed_at: "2026-12-28T15:55:38.299Z"
+completed_at: "2026-11-10T22:44:51.000Z"
 author: codex-toolchain-1110
+release: v2026.11.17
+resolution: "Duplicate of pm-ado-github-5532dc4b9a65-98, which the changelog already lists. Azure imports gained separate create and update contracts that preserved null clears on existing items."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: sync.ts:270; sync.ts:282; test/api-types.ts:24"
 comments[5]{created_at,author,text}:
   "2026-11-10T12:41:17.100Z",codex-toolchain-1110,"Installed CHANGELOG 2026.11.5 identifies GH-1655 (pm-gh1655): explicit typed null-clear semantics distinguish create from update, including update-only closeReason:null. Issue 98 correctly diagnoses pmFields returning the full update shape and spreading it into create; unset:undefined did not narrow closeReason. Added a create mapper whose actual field subset excludes null clears and unset, plus an update mapper retaining assignment clearing and close finalization. Compiler fixtures accept new-item fields directly in public PmClient.create and reject update-only clears at that boundary."
   "2026-11-10T12:45:35.560Z",codex-toolchain-1110,"npm run typecheck, bun run typecheck and npm run build:test pass, including the @ts-expect-error regression. SDK owns all null-clear semantics; adapter types describe only fields actually emitted. Existing create/import and explicit-clear behavior tests remain unchanged. changelog:check passes; the requested incremental changelog command refuses an intentionally empty unreleased section, so full generation will preserve historical sections. Auto-merge disabled before any push."
@@ -45,4 +51,6 @@ tests[3]:
       created_at: "2026-12-08T10:34:44.464Z"
       source_kind: local_mutation
       source_ref: fix/portable-test-links-151
+close_reason: "Duplicate of pm-ado-github-5532dc4b9a65-98, which the changelog already lists. Azure imports gained separate create and update contracts that preserved null clears on existing items."
+duplicate_of: pm-ado-github-5532dc4b9a65-98
 body: ""

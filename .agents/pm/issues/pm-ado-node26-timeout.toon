@@ -3,13 +3,20 @@ title: Node 26 hosted quick gate repeats exhaustive coverage suites past the job
 description: Hosted Node 26 jobs on main and pull requests reach the unchanged 30 minute limit while running repeated coverage passes; investigate exact per-test timings and preserve separate exhaustive certification.
 type: Issue
 pm_format_version: 2
-status: in_progress
+status: closed
 priority: 2
 tags: []
 created_at: "2026-11-16T19:28:25.310Z"
-updated_at: "2026-11-17T02:28:06.225Z"
+updated_at: "2026-12-28T15:55:27.882Z"
+closed_at: "2026-12-28T15:55:27.852Z"
+completed_at: "2026-11-17T05:23:58.000Z"
 author: codex-sol
 acceptance_criteria: Compare Node 22 and Node 26 job logs; reproduce expensive tests under Node 26; fix the verified cause without raising the job timeout; add regression coverage; pass targeted package and workflow gates.
+release: v2026.11.17
+repro_steps: The description and the first comments of this item record how the problem was reproduced before the fix.
+resolution: "Hosted quick CI ran a single test gate within the original timeout, with the Node 26 diagnosis and a workflow regression recorded."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: .github/workflows/ci.yml:20; .github/workflows/ci.yml:138; docs/node26-ci-timeout.md:40"
 comments[6]{created_at,author,text}:
   "2026-11-16T19:29:43.821Z",codex-sol,"Initial log evidence: Node 26 executes V8 coverage then the Istanbul statement pass, with completed tests throughout both cancelled jobs. Job 133454486570 finishes its first suite in 1064.210 s, then starts the same tests again; Node 22 uses npm test once. Investigation now compares per-test TAP/spec durations and checks unbounded model loops that ignore PM_TEST_DEPTH=quick."
   "2026-11-16T19:37:49.679Z",codex-sol,"Root cause confirmed in both hosted job pairs: Node 22 runs one plain npm test pass; Node 26 quick validation invokes release:check and therefore the complete V8 suite followed by another Istanbul suite. Completed tests continue until the 30 minute cancellation. First-pass suite durations: PR110 Node22 1005.273 s vs Node26 1170.851 s; PR116 Node22 1308.834 s vs Node26 1064.210 s. This does not prove a Node26 hang or consistently slower runtime. Route hosted Node26 to ci:quick with one ordinary suite and retain all full coverage requirements in CI Deep and publication; timeout remains 30 minutes. Detailed per-test comparisons are in docs/node26-ci-timeout.md."
@@ -47,4 +54,5 @@ tests[2]:
     updated_at: "2026-11-17T02:26:54.097Z"
 docs[1]{path,scope}:
   docs/node26-ci-timeout.md,project
+close_reason: "Hosted quick CI ran a single test gate within the original timeout, with the Node 26 diagnosis and a workflow regression recorded."
 body: ""

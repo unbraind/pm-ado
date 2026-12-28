@@ -2,12 +2,19 @@ id: pm-ado-release-duration
 title: Daily Release repeats multi-hour sync validation
 description: Diagnose the Daily Release check duration and reduce it without lowering the four 100% coverage thresholds or dropping release gates.
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[3]: ci,performance,release-gate
 created_at: "2026-11-19T15:39:38.798Z"
-updated_at: "2026-11-30T22:10:02.858Z"
+updated_at: "2026-12-28T16:26:01.974Z"
+closed_at: "2026-12-28T15:55:30.960Z"
+completed_at: "2026-11-30T23:16:22.000Z"
 author: codex-sol
+release: v2026.11.29
+repro_steps: Recorded in the description of this item when it was created.
+resolution: "Daily Release used the faster model depth through the same gate, retained all four 100 percent thresholds, and recorded a measured sync speedup."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: scripts/quick-release-check.ts:14; package.json:162; .agents/pm/issues/pm-ado-release-duration.toon"
 comments[8]:
   - created_at: "2026-11-19T15:39:41.541Z"
     author: codex-sol
@@ -82,4 +89,5 @@ tests[4]:
 docs[2]{path,scope}:
   docs/node26-ci-timeout.md,project
   docs/statement-coverage.md,project
+close_reason: "Daily Release used the faster model depth through the same gate, retained all four 100 percent thresholds, and recorded a measured sync speedup."
 body: ""

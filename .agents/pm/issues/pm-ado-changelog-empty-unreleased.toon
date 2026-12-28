@@ -2,12 +2,19 @@ id: pm-ado-changelog-empty-unreleased
 title: Changelog check adds an empty Unreleased section
 description: "Verify the pinned generator against a prepared empty dated release, its tagged form, and a later pending delivery. https://github.com/unbraind/pm-ado/issues/90"
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-ado#90"
 created_at: "2026-11-24T20:32:12.385Z"
-updated_at: "2026-11-24T21:02:09.449Z"
+updated_at: "2026-12-28T15:55:12.143Z"
+closed_at: "2026-12-28T15:55:12.094Z"
+completed_at: "2026-11-25T00:20:26.000Z"
 author: codex-agent
+release: v2026.11.25
+repro_steps: The description and the first comments of this item record how the problem was reproduced before the fix.
+resolution: "Duplicate of pm-ado-github-5532dc4b9a65-90, which the changelog already lists. The changelog check kept prepared and tagged empty releases stable and preserved real pending deliveries."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: test/release-workflow.test.ts:56; test/release-workflow.test.ts:115; test/release-workflow.test.ts:123"
 comments[2]{created_at,author,text}:
   "2026-11-24T20:40:22.828Z",codex-agent,"The installed pm-changelog 2026.11.20 passes the fetched-tag check on main. Add a real tracker and git fixture for prepared empty notes, post-tag stability, and preservation of legitimate pending changes. Use the reported 2026.10.31 pin as the behavioral revert."
   "2026-11-24T20:44:47.938Z",codex-agent,"Behavioral revert: substituting the published 2026.10.31 generator alone made changelog:check return 1 after tagging and add the empty Unreleased / No changes block. Restored 2026.11.20 passes before and after tagging and reports a real pending delivery until regeneration. The existing scripts retain dated empty sections and run checking without writes."
@@ -18,4 +25,6 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "node --test --test-concurrency=2 --test-name-pattern=\"prepared empty dated release\" test/release-workflow.test.ts",project,codex-agent,"2026-11-24T20:44:46.709Z",local_mutation,fix/adopt-reusable-daily-release
 docs[1]{path,scope,note}:
   README.md,project,Daily release entry point
+close_reason: "Duplicate of pm-ado-github-5532dc4b9a65-90, which the changelog already lists. The changelog check kept prepared and tagged empty releases stable and preserved real pending deliveries."
+duplicate_of: pm-ado-github-5532dc4b9a65-90
 body: ""

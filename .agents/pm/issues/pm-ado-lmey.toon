@@ -2,13 +2,20 @@ id: pm-ado-lmey
 title: Install the pinned release npm into a job-local prefix
 description: "The release workflow replaces the runner's global npm with the pinned npm. Parallel jobs on one runner host share the toolcache Node installation, so one job's global install mutates a sibling job's npm mid-install (ENOTEMPTY, or npm: command not found), as reported by unbraind/pm-ops#284 for the fleet."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-ado#116","gh:unbraind/pm-ops#284"
 created_at: "2026-11-16T14:41:52.475Z"
-updated_at: "2026-11-17T20:36:04.879Z"
+updated_at: "2026-12-28T15:55:24.665Z"
+closed_at: "2026-12-28T15:55:24.635Z"
+completed_at: "2026-11-17T22:26:52.000Z"
 author: pi-glm
 acceptance_criteria: The release workflow installs the pinned npm with --prefix into a job-local directory and prepends that prefix bin to the job path; The workflow keeps the exact-version assertion on the effective npm; A workflow-contract test fails if any workflow replaces the global npm
+release: v2026.11.19
+repro_steps: The description and the first comments of this item record how the problem was reproduced before the fix.
+resolution: "The release workflow moved npm to a job-local prefix, verified its exact version, and kept a guard against global npm replacement."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: .github/workflows/release.yml:27; pm-ops/.github/workflows/daily-release.yml:303; test/global-npm-guard.test.ts:295"
 comments[42]{created_at,author,text}:
   "2026-11-16T15:17:20.034Z",codex-sol,"Continuation: verified the existing worktree and remote branch state, preserved the earlier changes, and reused this item. Rerunning required gates to completion under the continuation author before committing results."
   "2026-11-16T15:27:41.370Z",codex-sol,"Root cause confirmed in the workflow source: global installation of the pinned npm replaces the same Node installation used by parallel jobs on a shared toolcache. Replaced each bootstrap with a job-local prefix, published only its bin directory to the job PATH, and retained exact-pin checks including a separate subsequent-step assertion. Workflow contracts reject global npm replacement across all workflow files. No runner settings or shared tool installations were modified."
@@ -217,4 +224,5 @@ docs[3]{path,scope}:
   CHANGELOG.md,project
   docs/ci-tiers.md,project
   test/global-npm-guard.ts,project
+close_reason: "The release workflow moved npm to a job-local prefix, verified its exact version, and kept a guard against global npm replacement."
 body: ""

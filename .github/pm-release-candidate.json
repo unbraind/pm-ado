@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "repository": "unbraind/pm-ado",
-  "baseSha": "b95ef888980dda10352a74fe58214ae203d9805e",
-  "version": "2026.12.27",
-  "runId": 52066738687,
+  "baseSha": "894bb014c07f7e72a52ac3eea7c9280ab05856de",
+  "version": "2026.12.28",
+  "runId": 52236796331,
   "runAttempt": 1,
   "configDigest": "b9d3316c54b238637ec2575e91c4f7dc04a05b10d121ff28025cc8555bd99adc"
 }

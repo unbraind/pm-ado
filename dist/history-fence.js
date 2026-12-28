@@ -10,7 +10,9 @@ export function isNativeHead(value) {
 }
 /** A peer edit invalidated the inspected plan, including an ABA edit. */
 export class NativeHistoryConflict extends Error {
+    /** Exit status 4, the conflict code the host shares with a remote revision conflict, so the runtime stops instead of retrying. */
     exitCode = 4;
+    /** Fixed marker that tells a caller the local plan went stale, unlike a remote revision conflict, which is a CommandError. */
     code = "ADO_CONFLICT";
     /** Stable forward-only class alongside the compatible CLI envelope. */
     kind = "sync_conflict";

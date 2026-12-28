@@ -1445,7 +1445,8 @@ test("resolution commands save core Plan bodies and render JSON/TOON without git
   const toon = await f.host(["ado", "resolve-plan", "--item", item.id], overrides);
   assert.equal(toon.code, 0, toon.stderr);
   assert.match(toon.stdout, /schema:.*pm-ado\/resolution\/2/u);
-  for (const args of [["ado", "resolve-plan"], ["ado", "resolve-apply"],
+  assert.equal((await f.host(["ado", "resolve-plan", "--json"], overrides)).code, 2, "pm refuses a call without the needed --item");
+  for (const args of [["ado", "resolve-plan", "--item", " "], ["ado", "resolve-apply"],
     ["ado", "resolve-apply", "--plan", saved.plan_id, "--artifact", portable]]) {
     assert.equal((await f.host([...args, "--json"], overrides)).code, 4);
   }
@@ -1469,7 +1470,7 @@ test("resolution handlers expose typed refusal remedies and core Plan artifacts 
   writeFileSync(portable, "{");
   assert.equal((await f.command("resolve-apply", { artifact: portable })).code, "invalid_plan");
   assert.equal((await f.command("resolve-apply", { artifact: "missing.json" })).code, "apply_failed");
-  assert.equal((await f.command("resolve-plan")).code, "configuration");
+  await assert.rejects(f.command("resolve-plan"), { code: "missing_required_option" });
   assert.equal((await f.command("resolve-apply")).code, "configuration");
   assert.equal((await f.command("resolve-plan", { item: item.id }, { withoutSdk: true })).code, "configuration");
   f.env.ADO_STATUS_MAP = "{";
@@ -1520,7 +1521,6 @@ test("resolution clears empty assignees and sanitizes local validation or transp
   f.failPatch(500);
   await assert.rejects(service.apply(plan), { code: "ado_partial_apply" });
   delete f.env.PM_AUTHOR;
-  assert.equal((await f.command("resolve-plan")).code, "configuration");
   assert.equal((await f.command("resolve-plan", { item: item.id })).ok, true, "read-only planning does not need a mutation author");
   assert.equal(typeof runtimeSdk.mutateItemWithHistoryContext, "function");
   for (const value of [undefined, null, "failed", { code: "OTHER" }]) assert.equal(ResolutionRefusal.from(value).code, "apply_failed");

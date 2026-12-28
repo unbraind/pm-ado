@@ -3,20 +3,26 @@ title: Describe the declarations that the docstring check did not see
 description: "The docstring check of pm-ops skipped every declaration that follows an exported interface. The fixed check reports each one; this item writes the missing docstrings in the package sources, comments only."
 type: Chore
 pm_format_version: 4
-status: open
+status: closed
 priority: 2
 tags[1]: docs
 created_at: "2026-12-28T00:42:30.953Z"
-updated_at: "2026-12-28T00:42:58.489Z"
+updated_at: "2026-12-28T01:05:04.912Z"
+closed_at: "2026-12-28T01:05:02.575Z"
+completed_at: "2026-12-28T01:05:02.575Z"
 author: pi-agent
 acceptance_criteria: the fixed check reports 0 missing
 deferred_fields[2]{field,reason}:
   deadline,Documentation chore; the requester set no deadline or estimate.
   estimated_minutes,Documentation chore; the requester set no deadline or estimate.
+resolution: Docstrings for every declaration after an exported interface; only comments changed
+expected_result: The corrected docstring check finds nothing
+actual_result: 0 missing of 313; the source without comments is identical to main
 comments[1]{created_at,author,text}:
   "2026-12-28T00:42:30.953Z",pi-agent,"Wrote 2 docstrings in the history fence. Comments only. The fixed check reports 0 missing of 313; build, typecheck, lint, docstring gate, duplication gate and changelog check pass."
 files[1]{path,scope}:
   history-fence.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/docstring-gate.ts,project,pi-agent,"2026-12-28T00:42:30.953Z",local_mutation,docs/after-interfaces
+close_reason: Every declaration that the old check skipped has a true docstring
 body: ""

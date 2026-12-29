@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- A pull that changes and closes an item reports a conflict with new pm versions ([pm-ado-single-closure-event](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-single-closure-event.toon))
+
 ### Dependencies
 
 - Bump the pm-toolchain group with 2 updates

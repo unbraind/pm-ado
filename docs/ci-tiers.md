@@ -8,12 +8,14 @@ models to the existing full-depth validation. Ordinary `npm test` still
 selects the whole suite.
 
 Main pushes, dispatch and nightly 02:41 UTC run four distinct deep jobs
-on Node 22/26 × npm/Bun, one full gate each, with 120-minute limits and scale 3.
+on Node 22/26 × npm/Bun, one release gate each, with 120-minute limits and scale 3.
+The npm gates run at full depth. The Bun gates start the same Node, so they run
+every step and test file at quick depth, with the same coverage thresholds.
 The Deep job target is about 90 minutes.
 The local pool is used unless PM_LOCAL_DEEP is off. Local npm cache is persistent;
 Bun is preinstalled and its version is logged.
 
-Each Deep leg runs the 512 sequences of the two-sided model and the 500-sequence
+Each npm leg runs the 512 sequences of the two-sided model and the 500-sequence
 import/export/sync model once at full depth. Four tests share the 512 sequences,
 because each sequence adds to the history of the item and makes the next one slower.
 Each of these tests starts in its own V8 worker. The independent Istanbul statement pass runs the other tests in a
@@ -95,6 +97,8 @@ before its coverage timers completed. Figures from the #188 dispatch show
 the job timestamps and the reported test and statement pass durations.
 [#188 CI Deep run](https://github.com/unbraind/pm-ado/actions/runs/49479889745)
 and [superseded main run](https://github.com/unbraind/pm-ado/actions/runs/49500830848).
+
+These times are from before 29 December 2026, when the Bun gates still ran at full depth.
 
 | Deep job | Elapsed | 512-sequence test | 500-sequence test | Serial statement pass |
 | --- | ---: | ---: | ---: | ---: |

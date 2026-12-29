@@ -1,0 +1,25 @@
+id: pm-ado-single-closure-event
+title: A pull that changes and closes an item reports a conflict with new pm versions
+description: "pm 2026.12.26 writes one history event for an update that also closes, before it wrote two. The guard of pm-ado expects the two events that it planned, so a pull of a work item that changed and was closed ends with: Local sync state changed; re-read both trackers. The item is written, but the pull fails and does not advance."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-29T11:12:08.120Z"
+updated_at: "2026-12-29T11:12:15.386Z"
+closed_at: "2026-12-29T11:12:14.196Z"
+completed_at: "2026-12-29T11:12:14.196Z"
+author: claude-orchestrator
+estimated_minutes: 60
+acceptance_criteria: The guard accepts both forms and still refuses any event of another writer
+repro_steps: "Pull a work item whose title and state changed to closed, with pm 2026.12.26 or newer"
+resolution: "When the first new event is the closure, the guard compares it with the final planned state only. The planned intermediate state applies when the first event is an update."
+expected_result: "The item is updated and closed, and the pull succeeds"
+actual_result: "The test for a combined change passes with pm 2026.12.29; all 256 tests of the guard pass, among them those with foreign writes."
+files[2]{path,scope}:
+  history-fence.ts,project
+  test/history-fence.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/history-fence.test.ts,project,claude-orchestrator,"2026-12-29T11:12:12.489Z",local_mutation,fix/pm-2026-12-29
+close_reason: "A pull that changes and closes an item reports a conflict with new pm versions: repaired"
+body: ""

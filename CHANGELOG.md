@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Run the Bun gate of CI Deep at quick depth ([pm-ado-quick-bun-gate](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-quick-bun-gate.toon))
 - One test takes 90 of 110 minutes in CI Deep ([pm-ado-two-sided-model-in-parts](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-two-sided-model-in-parts.toon))
 - A pull that changes and closes an item reports a conflict with new pm versions ([pm-ado-single-closure-event](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-single-closure-event.toon))
 

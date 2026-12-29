@@ -370,7 +370,8 @@ test("combined field and close success advances every owned native event", async
     const item = (await f.pm.get(f.item.id)).item;
     assert.equal(item.title, "Owned terminal title");
     assert.equal(item.status, "closed");
-    assert.ok(fence.head(f.item.id).length >= head.length + 2);
+    // One event for the fields and the closure since pm 2026.12.26, two before.
+    assert.ok(fence.head(f.item.id).length > head.length);
     await fence.assertCurrent(f.item.id);
   });
 });

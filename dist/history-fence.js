@@ -197,10 +197,12 @@ export class NativeWriteFence {
         const current = await this.document(id);
         const suffix = entries.slice(expected.length);
         const document = suffix.length ? this.sdk.replayToItemDocument(this.sdk.replayHistoryToTarget(entries, entries.length - 1)) : this.snapshots.get(id);
+        // An update that also closes was two events, the fields first. Since pm 2026.12.26 it is one, the closure.
+        const phases = suffix[0]?.op === "close" ? plan.phases.filter((phase) => !phase.partial) : plan.phases;
         const attributionMismatch = suffix.some((entry) => entry.author !== this.author || entry.agent_provenance?.ado_operation?.value !== operation);
-        if (attributionMismatch || (!failed || plan.legacy) && !this.receiptOwned(id, suffix, current, message, plan.closing, result, failed) || (!plan.legacy && (suffix.length > plan.phases.length || !failed && (suffix.length > 0 && !plan.complete || suffix.length !== plan.phases.length) ||
-            suffix.some((entry, index) => (entry.message !== message && !(plan.phases[index].partial && entry.message === undefined && entry.op === "update")) ||
-                !this.plannedEquals(this.sdk.replayToItemDocument(this.sdk.replayHistoryToTarget(entries, expected.length + index)), plan.phases[index].document, plan.phases[index].clocks)))) ||
+        if (attributionMismatch || (!failed || plan.legacy) && !this.receiptOwned(id, suffix, current, message, plan.closing, result, failed) || (!plan.legacy && (suffix.length > phases.length || !failed && (suffix.length > 0 && !plan.complete || suffix.length !== phases.length) ||
+            suffix.some((entry, index) => (entry.message !== message && !(phases[index].partial && entry.message === undefined && entry.op === "update")) ||
+                !this.plannedEquals(this.sdk.replayToItemDocument(this.sdk.replayHistoryToTarget(entries, expected.length + index)), phases[index].document, phases[index].clocks)))) ||
             !this.sdk.stableValueEquals(current, document)) {
             const conflict = this.conflict(id, current);
             if (!Object.keys(conflict.fields).length)

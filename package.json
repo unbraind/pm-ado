@@ -31,7 +31,7 @@
     "build": "tsc",
     "build:test": "tsc -p tsconfig.test.json",
     "test": "npm run build && npm run build:test && node --test --test-concurrency=2 test/*.test.ts",
-    "test:ci": "npm run build && npm run build:test && node --test --test-concurrency=2 --test-skip-pattern=\"^(boundary matrix |forward-only boundary matrix |PATCH settlement matrix |500 seeded import/export/sync sequences |round-3 model: 512 two-sided sequences |round-5 all configured mappings )\" test/*.test.ts",
+    "test:ci": "npm run build && npm run build:test && node --test --test-concurrency=2 --test-skip-pattern=\"^(boundary matrix |forward-only boundary matrix |PATCH settlement matrix |500 seeded import/export/sync sequences |round-3 model: 128 of 512 two-sided sequences |round-5 all configured mappings )\" test/*.test.ts",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck",
@@ -153,7 +153,19 @@
     "stressTests": [
       {
         "file": "test/sync.test.ts",
-        "name": "round-3 model: 512 two-sided sequences preserve edits and witness every base advance"
+        "name": "round-3 model: 128 of 512 two-sided sequences (part 1 of 4) preserve edits and witness every base advance"
+      },
+      {
+        "file": "test/sync.test.ts",
+        "name": "round-3 model: 128 of 512 two-sided sequences (part 2 of 4) preserve edits and witness every base advance"
+      },
+      {
+        "file": "test/sync.test.ts",
+        "name": "round-3 model: 128 of 512 two-sided sequences (part 3 of 4) preserve edits and witness every base advance"
+      },
+      {
+        "file": "test/sync.test.ts",
+        "name": "round-3 model: 128 of 512 two-sided sequences (part 4 of 4) preserve edits and witness every base advance"
       },
       {
         "file": "test/sync.test.ts",

@@ -1,0 +1,28 @@
+id: pm-ado-two-sided-model-in-parts
+title: One test takes 90 of 110 minutes in CI Deep
+description: "The two-sided model runs 512 random sequences on one item. Every sequence adds to the history of the item, so each one takes longer than the one before. In the last CI Deep run the test took 90 minutes, in a job with a limit of 120 minutes."
+type: Issue
+status: closed
+priority: 2
+tags: []
+created_at: "2026-12-29T17:21:04.978Z"
+updated_at: "2026-12-29T17:21:17.136Z"
+closed_at: "2026-12-29T17:21:14.761Z"
+completed_at: "2026-12-29T17:21:14.761Z"
+author: claude-orchestrator
+estimated_minutes: 60
+acceptance_criteria: The 512 sequences and all checks run in clearly less time
+repro_steps: gh run list -R unbraind/pm-ado --workflow 'CI Deep'; read the time of the round-3 model
+resolution: "Four tests share the sequences, each with a project of its own and another seed. The coverage gate starts them in workers of their own."
+expected_result: No job comes near its limit
+actual_result: All four parts pass at full depth locally. The contract test asks for 4 x 128 sequences and four different seeds.
+files[4]{path,scope}:
+  docs/ci-tiers.md,project
+  package.json,project
+  test/ci-quick-contract.test.ts,project
+  test/sync.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/sync.test.ts,project,claude-orchestrator,"2026-12-29T17:21:11.740Z",local_mutation,perf/round-3-model
+  npm run build && node --test test/ci-quick-contract.test.ts,project,claude-orchestrator,"2026-12-29T17:21:13.222Z",local_mutation,perf/round-3-model
+close_reason: "One test takes 90 of 110 minutes in CI Deep: repaired"
+body: ""

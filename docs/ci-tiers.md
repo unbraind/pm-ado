@@ -13,9 +13,10 @@ The Deep job target is about 90 minutes.
 The local pool is used unless PM_LOCAL_DEEP is off. Local npm cache is persistent;
 Bun is preinstalled and its version is logged.
 
-Each Deep leg runs the 512-sequence two-sided model and the 500-sequence
-import/export/sync model once at full depth. Each model starts in its own V8
-worker. The independent Istanbul statement pass runs the other tests in a
+Each Deep leg runs the 512 sequences of the two-sided model and the 500-sequence
+import/export/sync model once at full depth. Four tests share the 512 sequences,
+because each sequence adds to the history of the item and makes the next one slower.
+Each of these tests starts in its own V8 worker. The independent Istanbul statement pass runs the other tests in a
 serial shard that shares the two-worker queue with native V8. It can start as
 soon as the shorter model finishes. Both package managers use the same source
 inventory and 100% thresholds. [Coverage reports and enforcement](statement-coverage.md).

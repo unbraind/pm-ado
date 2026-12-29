@@ -25,7 +25,7 @@ jobs:
         run: |
           count() { gh api "repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$HEAD_SHA" --jq '
             def changed: (.patch // "+?") | split("\n") | map(select(test("^[-+]") and (test("^[-+]\\s*$") | not)));
-            def rest(sign; line): changed | map(select(startswith(sign)) | capture(line) | [.p, .r, (.v | test("^[0-9a-f]{40}$|@sha256:"))]);
+            def rest(sign; line): changed | map(select(startswith(sign)) | capture(line) | [.p, .r, (.v | test("^[0-9a-f]{40}$|@sha256:"), test("^([:v]*[0-9]|[0-9a-f]{40}$)"))]);
             def only(line): (changed | all(test(line) and (test("^[-+]\\s*(\"(version|node|npm|bun|pnpm|yarn|pm)\":|(rust-)?version )") | not))) and rest("-"; line) == rest("+"; line);
             def image(key): "^.(?<p>\\s*" + key + "\\S+?)(?<v>(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?(@sha256:[0-9a-f]{64})?)(?<r>[\"\u0027]?(\\s.*)?)$";
             def bump: .filename as $f | if .previous_filename or .status == "removed" then false

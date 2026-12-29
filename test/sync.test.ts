@@ -3604,7 +3604,11 @@ test("an older Azure reply is refused by the observed history or the per-field a
 });
 
 /** Independent projections for the two-sided, interruptible three-way reference model. */
-test("round-3 model: 512 two-sided sequences preserve edits and witness every base advance", async (t) => {
+/**
+ * Random two-sided sequences on one item. Four tests share the 512 sequences: every sequence adds to the history of the item,
+ * and with all of them in one tracker the last ones take several times as long as the first ones.
+ */
+async function twoSidedModel(t: test.TestContext, start: number): Promise<void> {
   const { f, rows } = await importedFixture(t, [1, 2, 3].map((id) => workItem(id, { "System.AssignedTo": "" })));
   const root = rows[0]!, remoteId = Number(root.ado_id);
   const peers = rows.filter((item) => item.id !== root.id);
@@ -3638,7 +3642,7 @@ test("round-3 model: 512 two-sided sequences preserve edits and witness every ba
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   /** Read the persisted base without using its production decoder. */
   const base = async (): Promise<State> => JSON.parse(String((await readModelItem()).ado_sync_base));
-  let seed = 0x37a9c521;
+  let seed = start;
   /** Reproducible LCG covers edits, directions and interruption positions. */
   const random = (n: number) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed % n; };
   let pending = new Map<string, Map<string, State[string]>>();
@@ -3709,7 +3713,7 @@ test("round-3 model: 512 two-sided sequences preserve edits and witness every ba
   assert.equal(recovered.ok, true, JSON.stringify(recovered));
   assert.equal((remote().relations as string[]).length, 1, "recovery must import, never erase, the remote edit");
   assert.deepEqual(await local(), remote());
-  for (let sequence = 0; sequence < testDepth(512); sequence++) {
+  for (let sequence = 0; sequence < testDepth(128); sequence++) {
     await resolve();
     const mode = (["import", "export", "sync"] as const)[sequence % 3]!;
     pending = new Map<string, Map<string, State[string]>>();
@@ -3787,13 +3791,18 @@ test("round-3 model: 512 two-sided sequences preserve edits and witness every ba
     if (further.ok) assert.deepEqual(await local(), remote());
     assert.ok(same((await local())[k], retained) || same(remote()[k], retained) || !further.ok);
     assert.equal(f.items.size, 3, "model must never create a duplicate object");
-    if ((sequence + 1) % 64 === 0) t.diagnostic(`two-sided model completed ${sequence + 1}/512 sequences`);
+    if ((sequence + 1) % 64 === 0) t.diagnostic(`two-sided model completed ${sequence + 1}/128 sequences`);
   }
-  assert.ok(interrupted >= Math.ceil(testDepth(512) * 200 / 512));
+  assert.ok(interrupted >= Math.ceil(testDepth(128) * 200 / 512));
   assert.ok(successes > 0 && conflicts > 0);
   for (const side of ["local", "remote"]) for (const key of operations) assert.ok(counts[`${side}:${key}`], `${side} ${key} missing`);
-  t.diagnostic(JSON.stringify({ sequences: testDepth(512), seed: "0x37a9c521", interrupted, successes, conflicts, boundaries: [...boundaries].sort(), actor_operations: counts }));
-});
+  t.diagnostic(JSON.stringify({ sequences: testDepth(128), seed: `0x${start.toString(16)}`, interrupted, successes, conflicts, boundaries: [...boundaries].sort(), actor_operations: counts }));
+}
+
+test("round-3 model: 128 of 512 two-sided sequences (part 1 of 4) preserve edits and witness every base advance", (t) => twoSidedModel(t, 0x37a9c521));
+test("round-3 model: 128 of 512 two-sided sequences (part 2 of 4) preserve edits and witness every base advance", (t) => twoSidedModel(t, 0x5be0cd19));
+test("round-3 model: 128 of 512 two-sided sequences (part 3 of 4) preserve edits and witness every base advance", (t) => twoSidedModel(t, 0x1f83d9ab));
+test("round-3 model: 128 of 512 two-sided sequences (part 4 of 4) preserve edits and witness every base advance", (t) => twoSidedModel(t, 0x9b05688c));
 
 test("explicit status aliases override defaults but ambiguous user maps refuse before remote effects", async (t) => {
   const f = await fixture(t, []);

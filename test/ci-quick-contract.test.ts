@@ -80,7 +80,7 @@ test("the hosted selector omits only the measured stress families and ordinary n
   const { NODE_TEST_CONTEXT, NODE_TEST_WORKER_ID, ...env } = process.env;
   const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap", `--test-skip-pattern=${filter}`, file], { encoding: "utf8", env });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(Array.from(result.stdout.matchAll(/^# executed (\d+)$/gmu), ([, index]) => Number(index)), [6, 7]);
+  assert.deepEqual(Array.from(result.stdout.matchAll(/^# executed (\d+)$/gmu), ([, index]) => cases[Number(index)]), cases.slice(-2));
 });
 
 test("CI tiers show quick tests and no coverage on ordinary PRs", () => {
@@ -110,17 +110,18 @@ test("the four Deep matrix legs shard both full seed corpora without changing th
   assert.deepEqual(manifest.coverageGate.tests, ["test/*.test.ts"]);
 
   const sync = readFileSync(new URL("./sync.test.ts", import.meta.url), "utf8");
-  const names = [
-    "round-3 model: 512 two-sided sequences preserve edits and witness every base advance",
-    "500 seeded import/export/sync sequences preserve every owned field, relationships and older replay refusals",
-  ];
-  assert.deepEqual(manifest.coverageGate.stressTests, names.map((name) => ({ file: "test/sync.test.ts", name })));
-  for (const [index, count] of [512, 500].entries()) {
-    const declaration = `test(${JSON.stringify(names[index])},`;
-    assert.equal(sync.split(declaration).length, 2, `one declaration for the ${count}-sequence case`);
-    const body = sync.split(declaration)[1].split("\ntest(")[0];
-    assert.ok(body.includes(`sequence < testDepth(${count})`), `retain all ${count} iterations at full depth`);
-  }
+  const parts = [1, 2, 3, 4].map((part) => `round-3 model: 128 of 512 two-sided sequences (part ${part} of 4) preserve edits and witness every base advance`);
+  const seeded = "500 seeded import/export/sync sequences preserve every owned field, relationships and older replay refusals";
+  assert.deepEqual(manifest.coverageGate.stressTests, [...parts, seeded].map((name) => ({ file: "test/sync.test.ts", name })));
+  /** The source between a declaration and the next test. */
+  const after = (declaration: string) => {
+    assert.equal(sync.split(declaration).length, 2, `one declaration: ${declaration}`);
+    return sync.split(declaration)[1]!.split("\ntest(")[0]!;
+  };
+  assert.ok(after(`test(${JSON.stringify(seeded)},`).includes("sequence < testDepth(500)"), "retain all 500 iterations at full depth");
+  assert.ok(after("async function twoSidedModel(").includes("sequence < testDepth(128)"), "each of the four parts retains 128 iterations at full depth");
+  const seeds = parts.map((name) => /^ \(t\) => twoSidedModel\(t, (0x[0-9a-f]{8})\)\);/u.exec(after(`test(${JSON.stringify(name)},`))?.[1]);
+  assert.equal(new Set(seeds.filter(Boolean)).size, 4, "the parts start from different seeds");
 });
 
 test("release attestation explicitly runs the live workflow-source contracts", () => {

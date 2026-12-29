@@ -4,11 +4,8 @@
 
 ### Fixed
 
+- One test takes 90 of 110 minutes in CI Deep ([pm-ado-two-sided-model-in-parts](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-two-sided-model-in-parts.toon))
 - A pull that changes and closes an item reports a conflict with new pm versions ([pm-ado-single-closure-event](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-single-closure-event.toon))
-
-### Dependencies
-
-- Bump the pm-toolchain group with 2 updates
 
 ## 2026.12.29 - 2026-12-29
 

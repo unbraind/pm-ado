@@ -102,9 +102,10 @@ interface ReleaseStep {
   run?: string;
 }
 
-/** Job-level conditions and steps of the reusable workflow. */
+/** A job either runs its own steps or calls another workflow. */
 interface ReleaseJob {
-  steps: ReleaseStep[];
+  steps?: ReleaseStep[];
+  uses?: string;
 }
 
 /** Reusable workflow fields consumed by the caller contract tests. */
@@ -123,16 +124,43 @@ function canonicalRelease(): Promise<CanonicalRelease> {
     // Check the structure before fetching public, credential-free raw source.
     const result = releaseCallerPolicy();
     assert.notEqual(result.status, "refused", result.errors.join("\n"));
-    const sha = caller.jobs.release.uses.split("@")[1];
-    const url = `https://raw.githubusercontent.com/unbraind/pm-ops/${sha}/.github/workflows/daily-release.yml`;
-    const source = await fetchPinnedWorkflowSource(url);
+    const source = await pinnedWorkflow("daily-release.yml");
     return { ...(parse(source) as Omit<CanonicalRelease, "source">), source };
   })();
 }
 
+/** Read a workflow of pm-ops at the commit that the release caller pins. */
+function pinnedWorkflow(file: string): Promise<string> {
+  const sha = caller.jobs.release.uses.split("@")[1];
+  return fetchPinnedWorkflowSource(`https://raw.githubusercontent.com/unbraind/pm-ops/${sha}/.github/workflows/${file}`);
+}
+
+/**
+ * Collect the steps of every job, and those of the workflows that a job calls. A called workflow must lie next to the
+ * pinned one, so that the pin covers it as well.
+ */
+async function everyStep(
+  jobs: Record<string, ReleaseJob>, read: (file: string) => Promise<string> = pinnedWorkflow, seen = new Set<string>(),
+): Promise<{ job: string; step: ReleaseStep }[]> {
+  const found: { job: string; step: ReleaseStep }[] = [];
+  for (const [job, { steps, uses }] of Object.entries(jobs)) {
+    if (steps) {
+      found.push(...steps.map(step => ({ job, step })));
+      continue;
+    }
+    const file = /^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u.exec(uses ?? "")?.[1];
+    assert.ok(file, `${job} has no steps and calls no workflow of the pinned commit: ${uses}`);
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const called = parse(await read(file)) as { jobs: Record<string, ReleaseJob> };
+    found.push(...(await everyStep(called.jobs, read, seen)).map(({ job: inner, step }) => ({ job: `${file}: ${inner}`, step })));
+  }
+  return found;
+}
+
 /** Require one named shell step within the job that owns its authority. */
 function releaseStep(job: ReleaseJob, name: string): ReleaseStep & { run: string } {
-  const matches = job.steps.filter(step => step.name === name);
+  const matches = (job.steps ?? []).filter(step => step.name === name);
   assert.equal(matches.length, 1, name);
   const step = matches[0]!;
   assert.equal(typeof step.run, "string", name);
@@ -151,8 +179,8 @@ function executable(source: string): string {
 
 test("every npm publish in the pinned workflow is public and attested", async () => {
   const { jobs } = await canonicalRelease();
-  const lines = Object.values(jobs).flatMap(job => job.steps)
-    .flatMap(step => executable(step.run ?? "").split("\n"))
+  const lines = (await everyStep(jobs))
+    .flatMap(({ step }) => executable(step.run ?? "").split("\n"))
     .filter(line => /^\s*npm publish(?:\s|$)/u.test(line));
   assert.ok(lines.length > 0, "the pinned workflow must publish with npm");
   for (const line of lines) {
@@ -163,10 +191,20 @@ test("every npm publish in the pinned workflow is public and attested", async ()
 
 test("no run script in any pinned job interpolates workflow context", async () => {
   const { jobs } = await canonicalRelease();
-  for (const [name, job] of Object.entries(jobs)) {
-    for (const step of job.steps) {
-      assert.doesNotMatch(executable(step.run ?? ""), /\$\{\{/u, name + ": " + step.name);
-    }
+  for (const { job, step } of await everyStep(jobs)) {
+    assert.doesNotMatch(executable(step.run ?? ""), /\$\{\{/u, job + ": " + step.name);
+  }
+});
+
+test("the steps of a called workflow are checked as well", async () => {
+  const files: Record<string, string> = {
+    "inner.yml": "jobs:\n  build:\n    steps:\n      - { name: inner, run: npm publish }\n  again:\n    uses: ./.github/workflows/inner.yml\n",
+  };
+  const read = async (file: string) => files[file]!;
+  const steps = await everyStep({ own: { steps: [{ name: "own" }] }, first: { uses: "./.github/workflows/inner.yml" }, second: { uses: "./.github/workflows/inner.yml" } }, read);
+  assert.deepEqual(steps.map(({ job, step }) => [job, step.name, step.run]), [["own", "own", undefined], ["inner.yml: build", "inner", "npm publish"]]);
+  for (const uses of [undefined, "elsewhere/repository/.github/workflows/inner.yml@main", "./.github/workflows/../../inner.yml"]) {
+    await assert.rejects(() => everyStep({ job: uses === undefined ? {} : { uses } }, read), /calls no workflow of the pinned commit/u);
   }
 });
 

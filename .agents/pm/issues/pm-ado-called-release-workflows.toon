@@ -1,0 +1,20 @@
+id: pm-ado-called-release-workflows
+title: Release checks stop at jobs that call another workflow
+description: "Since pm-ops 2026.12.27 the shared release workflow has jobs that call a second workflow and have no steps. Two tests expect steps in every job and fail, so the update of the pin (#255) stays red."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-30T10:19:25.035Z"
+updated_at: "2026-12-30T10:19:30.217Z"
+closed_at: "2026-12-30T10:19:29.072Z"
+completed_at: "2026-12-30T10:19:29.072Z"
+author: claude-orchestrator
+acceptance_criteria: The tests pass with the old and the new pin and also check the steps of the called workflow
+resolution: The tests collect the steps of every job and of the workflows it calls at the pinned commit; a call to anywhere else is refused
+expected_result: The pin can move past 2026.12.27
+actual_result: 9 tests pass with the pins 2026.12.22 and 2026.12.27
+files[1]{path,scope}:
+  test/hosted/release-workflow-source.test.ts,project
+close_reason: Green with both pins
+body: ""

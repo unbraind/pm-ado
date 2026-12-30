@@ -140,7 +140,8 @@ function pinnedWorkflow(file: string): Promise<string> {
  * pinned one, so that the pin covers it as well.
  */
 async function everyStep(
-  jobs: Record<string, ReleaseJob>, read: (file: string) => Promise<string> = pinnedWorkflow, seen = new Set<string>(),
+  jobs: Record<string, ReleaseJob>, read: (file: string) => Promise<string> = pinnedWorkflow,
+  chain: readonly string[] = ["daily-release.yml"], seen = new Set<string>(),
 ): Promise<{ job: string; step: ReleaseStep }[]> {
   const found: { job: string; step: ReleaseStep }[] = [];
   for (const [job, { steps, uses }] of Object.entries(jobs)) {
@@ -150,10 +151,11 @@ async function everyStep(
     }
     const file = /^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u.exec(uses ?? "")?.[1];
     assert.ok(file, `${job} has no steps and calls no workflow of the pinned commit: ${uses}`);
+    assert.ok(!chain.includes(file), `GitHub refuses a workflow that calls itself: ${[...chain, file].join(" -> ")}`);
     if (seen.has(file)) continue;
     seen.add(file);
     const called = parse(await read(file)) as { jobs: Record<string, ReleaseJob> };
-    found.push(...(await everyStep(called.jobs, read, seen)).map(({ job: inner, step }) => ({ job: `${file}: ${inner}`, step })));
+    found.push(...(await everyStep(called.jobs, read, [...chain, file], seen)).map(({ job: inner, step }) => ({ job: `${file}: ${inner}`, step })));
   }
   return found;
 }
@@ -198,7 +200,9 @@ test("no run script in any pinned job interpolates workflow context", async () =
 
 test("the steps of a called workflow are checked as well", async () => {
   const files: Record<string, string> = {
-    "inner.yml": "jobs:\n  build:\n    steps:\n      - { name: inner, run: npm publish }\n  again:\n    uses: ./.github/workflows/inner.yml\n",
+    "inner.yml": "jobs:\n  build:\n    steps:\n      - { name: inner, run: npm publish }\n",
+    "loop.yml": "jobs:\n  again:\n    uses: ./.github/workflows/back.yml\n",
+    "back.yml": "jobs:\n  again:\n    uses: ./.github/workflows/loop.yml\n",
   };
   const read = async (file: string) => files[file]!;
   const steps = await everyStep({ own: { steps: [{ name: "own" }] }, first: { uses: "./.github/workflows/inner.yml" }, second: { uses: "./.github/workflows/inner.yml" } }, read);
@@ -206,6 +210,8 @@ test("the steps of a called workflow are checked as well", async () => {
   for (const uses of [undefined, "elsewhere/repository/.github/workflows/inner.yml@main", "./.github/workflows/../../inner.yml"]) {
     await assert.rejects(() => everyStep({ job: uses === undefined ? {} : { uses } }, read), /calls no workflow of the pinned commit/u);
   }
+  await assert.rejects(() => everyStep({ job: { uses: "./.github/workflows/loop.yml" } }, read), /calls itself: daily-release\.yml -> loop\.yml -> back\.yml -> loop\.yml/u);
+  await assert.rejects(() => everyStep({ job: { uses: "./.github/workflows/daily-release.yml" } }, read), /calls itself/u);
 });
 
 test("the pinned workflow produces release notes only through the package scripts", async () => {

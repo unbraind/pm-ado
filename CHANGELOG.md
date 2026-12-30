@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Release checks stop at jobs that call another workflow ([pm-ado-called-release-workflows](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-called-release-workflows.toon))
+
+### Dependencies
+
+- Bump the pm-github-workflows group with 2 updates ([#254](https://github.com/unbraind/pm-ado/pull/254))
+- Bump minimatch from 11.0.12 to 11.0.31 ([#253](https://github.com/unbraind/pm-ado/pull/253))
+
 ## 2026.12.30 - 2026-12-30
 
 ### Fixed

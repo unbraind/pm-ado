@@ -1,41 +1,29 @@
 # pm-ado
 
-Azure DevOps work-item sync for [`pm-cli`](https://github.com/unbraind/pm-cli).
+pm-ado lets teams and agents sync Azure DevOps work items with pm projects and
+review conflicts before writing.
 
 ## Install
 
-Install the package and compatible pm host, then activate the extension in an
-initialized pm project:
+With [`pm`](https://github.com/unbraind/pm-cli#readme) installed, open a new
+terminal (Bash or Zsh, or Git Bash or WSL on Windows) in a folder outside any pm
+project and any Git repository, and use that terminal for every shell block.
 
-```sh
-npm install pm-ado @unbrained/pm-cli
-npx --no-install pm package install ./node_modules/pm-ado
-
-bun add pm-ado @unbrained/pm-cli
-bunx --bun --no-install pm package install ./node_modules/pm-ado
-
-pm package install npm:pm-ado
-pm ado --help
+```bash
+unset PM_PATH PM_AUTHOR ADO_ORG_URL ADO_PROJECT ADO_TOKEN ADO_STATUS_MAP ADO_EXPORT_STATE_MAP ADO_WORK_ITEM_TYPE
+mkdir pm-ado-demo && cd pm-ado-demo &&
+  pm init demo --author agent-a --defaults --agent-guidance skip &&
+  pm package install npm:pm-ado --project
 ```
 
-The package exports its SDK through `main` and `types` and registers commands
-with pm. It has no standalone `bin`: use `npx pm` or `bunx --bun pm` through
-the installed host. npm/Bun dependency installation alone does not activate it.
+To repeat the guide, delete `pm-ado-demo`, open a new terminal and start again.
 
-After activation, check extension compatibility in a fresh project with the
-intended host version. Both commands run locally without Azure credentials.
-
-```sh
-npx --no-install pm health --strict-exit --full --json
-bunx --bun --no-install pm health --strict-exit --full --output-format toon
+```bash
+pm health --strict-exit --output-format toon
+pm ado validate --json
 ```
 
-For a release check, install the candidate tarball in place of `pm-ado` in the
-npm or Bun install command above and pin `@unbrained/pm-cli@<host-version>`.
-After publication, repeat in a fresh project with `pm-ado@<published-version>`
-and the same host. A successful project install lists all fourteen `ado` commands.
-Strict health must then exit 0 with zero warnings. These verdict fields have
-the same values in JSON and TOON.
+Strict health should exit 0 with these verdict fields.
 
 ```toon
 ok: true
@@ -43,8 +31,20 @@ warning_count: 0
 warnings_truncated: false
 ```
 
-With `pm-ado@2026.11.25`, installation succeeds but strict health exits 1
-and lists a legacy handler warning for each of the ten commands.
+`ado validate` reports `ok: false` and lists the three missing Azure settings
+in the demo.
+
+This block prepares a demo task. Use the `id` printed by `pm create`
+(`demo-azure-link` here) with `pm get`.
+
+```bash
+pm create "Check the Azure link" --type Task --id demo-azure-link
+pm get demo-azure-link
+```
+
+The package exports an SDK. After adding it with npm or Bun, activate it with
+`pm package install ./node_modules/pm-ado --project`. Maintainers can install a
+candidate tarball the same way and check strict health in a fresh project.
 
 ### Daily release
 
@@ -109,35 +109,25 @@ receipts and nonzero exits; dry-run previews perform no item or remote writes.
 implemented behavior and preservation boundaries. The command suite is accepted
 against a local Azure REST contract server and real disposable pm trackers.
 **Live Azure acceptance is pending organization credentials.** The
-[package epic](.agents/pm/epics/pm-ado-g4v1.toon) remains open.
+[package epic](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/epics/pm-ado-g4v1.toon) remains open.
 
 See [typed relation usage and semantics](docs/typed-relations.md) for the SDK API,
 custom mappings, preservation rules and offline acceptance evidence.
 
-This repository is tracked with `pm` and gated by
-the same mandatory quality gates as the rest of the fleet: 100% independent Istanbul statement coverage and 100% measured Node V8
-lines, branches and functions, a 100% docstring gate, CodeQL, and a
-publish-attestation gate that refuses a release whose `npm publish` would run without
-`--provenance`. The coverage gate runs the whole suite under Node V8 coverage.
-It gives each of the two seeded sync stress cases its own worker and runs each
-case once. A second pass collects independent AST statement coverage from the
-other tests over the same required source inventory. The gate rejects missing
-or invalid counters even at a zero threshold and compares merged counters
-without rounding. [Statement-coverage evidence](docs/statement-coverage.md)
-describes the reports and the regression cases. These local checks do not
-establish live Azure integration or release approval.
-
-Publishing to npm is **deliberately gated** behind `PM_RELEASE_APPROVED`, as it is for
-every new package in this fleet, until the repository is approved as carrying no
-private data in its entire history.
+Release checks require 100% Istanbul statement coverage, 100% V8 line, branch
+and function coverage, 100% docstring coverage, CodeQL and npm provenance.
+See the [coverage method and regression cases](https://github.com/unbraind/pm-ado/blob/main/docs/statement-coverage.md).
 
 ## Configuration
+
+Use your own pm project and Azure settings for the examples below. Replace sample
+names and IDs with your own. The demo task has no Azure link.
 
 | variable | meaning |
 | --- | --- |
 | `ADO_ORG_URL` | e.g. `https://dev.azure.com/your-org` |
 | `ADO_PROJECT` | the project name or ID |
-| `ADO_TOKEN` | a personal access token with Work Items (read & write) |
+| `ADO_TOKEN` | a personal access token with Work Items read, plus write access for Azure updates |
 
 A credential preflight aborts a network-mutating command **before** any store read or
 remote call when these are absent, so a missing token fails fast instead of half way
@@ -249,7 +239,7 @@ rollback runs. This is not full serializable isolation or a transaction spanning
 Azure and pm. The pinned 2026.11.4 acceptance uses filesystem storage without
 storage overrides; native database backends and the later SDK storage-override
 corrections require separate conformance evidence. See the
-[remaining backend acceptance work](docs/sdk-adoption.md#remaining-backend-roadmap).
+[remaining backend acceptance work](https://github.com/unbraind/pm-ado/blob/main/docs/sdk-adoption.md#remaining-backend-roadmap).
 
 Tests guarantee no rollback overwrites a peer, SDK hierarchy validation remains
 active, no rollback creates cycles, and stale intents never require manual
@@ -277,9 +267,11 @@ command works in a plain tracker without git and includes every configured statu
 
 ## Triage linked work items
 
-```sh
-pm ado triage --pm-path .agents/pm --json
-pm ado triage --pm-path .agents/pm --after '<next_cursor>' --output-format toon
+Use an Azure organization, project and token with Work Items read access.
+
+```text
+pm ado triage --json
+pm ado triage --after '<next_cursor>' --output-format toon
 ```
 
 Omit `--items` to survey the tracker for work that needs attention. The default
@@ -378,9 +370,11 @@ class: conflict
 next_action: pm --pm-path .agents/pm ado resolve-plan --item fixture-triage-3
 ```
 
-Reproduce the measurement after `npm run build`.
+From a source checkout, build with `npm run build`, then run the
+[triage measurement test](https://github.com/unbraind/pm-ado/blob/main/test/sync.test.ts)
+with the selector below.
 
-```sh
+```text
 node --test --test-concurrency=2 --test-name-pattern="^triage measures" test/sync.test.ts
 ```
 
@@ -389,7 +383,7 @@ node --test --test-concurrency=2 --test-name-pattern="^triage measures" test/syn
 With `ADO_ORG_URL`, `ADO_PROJECT` and an `ADO_TOKEN` with **Work Items read**,
 inspect up to 20 exact pm IDs already linked by import, export or sync.
 
-```sh
+```text
 pm ado artifact-plan --items example-a,example-b --json
 pm ado artifact-plan --items example-a --output-format toon
 ```
@@ -420,13 +414,14 @@ links require separate evidence.
 
 ## Attach pull requests and builds to a work item
 
-Use an Azure token with **Work Items read and write** access for this workflow.
-A GUID in `ADO_PROJECT` also requires **Project and Team read** access. Plan
-against the exact PM ID of an existing item linked to the configured project.
+Set `ADO_ORG_URL`, `ADO_PROJECT` and `ADO_TOKEN` with **Work Items read and
+write** access. A GUID in `ADO_PROJECT` also requires **Project and Team read**
+access. Replace the sample coordinates and use the exact PM ID of an item
+linked to the configured project.
 Review the plan's observed revision, digest and per-reference `add` or
 `present` actions before applying the JSON file.
 
-```sh
+```text
 pm ado link-plan example-a --refs '[
   {"kind":"pull_request","project_id":"01234567-89ab-cdef-0123-456789abcdef","repository_id":"fedcba98-7654-3210-fedc-ba9876543210","id":17},
   {"kind":"build","id":41},

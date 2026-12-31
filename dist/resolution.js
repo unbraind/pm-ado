@@ -460,11 +460,16 @@ export async function runResolutionCommand(ctx, mode) {
             throw new ResolutionRefusal("configuration", "Set ADO_ORG_URL, ADO_PROJECT and ADO_TOKEN; run with pm CLI 2026.10.23 or newer.");
         const client = ctx.sdk.client;
         /** Acquire low-level primitives only after the command selection is valid. */
-        const service = () => new AdoResolutionService(ctx.pm_root, ctx.global.author ?? process.env.PM_AUTHOR ?? "unknown", client, new AdoClient(config, transport), config, loadResolutionSdk());
+        const service = async () => {
+            const sdk = loadResolutionSdk();
+            const settings = await sdk.readSettings(ctx.pm_root);
+            const author = sdk.selectImportAuthor(ctx.global.author, settings.author_default);
+            return new AdoResolutionService(ctx.pm_root, author, client, new AdoClient(config, transport), config, sdk);
+        };
         if (mode === "plan") {
             if (typeof ctx.options.item !== "string")
                 throw new ResolutionRefusal("configuration", "Supply --item with one linked pm item ID.");
-            const plan = await service().plan(ctx.options.item);
+            const plan = await (await service()).plan(ctx.options.item);
             if (ctx.options.save === true) {
                 const saved = await ctx.sdk.client.planCreate({ title: "Azure field conflict decisions", body: JSON.stringify(plan) });
                 return { ok: true, plan_id: saved.plan.id, plan };
@@ -483,7 +488,7 @@ export async function runResolutionCommand(ctx, mode) {
         catch {
             throw new ResolutionRefusal("invalid_plan", "Use a core Plan body or JSON artifact produced by ado resolve-plan.");
         }
-        return await service().apply(plan);
+        return await (await service()).apply(plan);
     }
     catch (error) {
         const refusal = ResolutionRefusal.from(error);

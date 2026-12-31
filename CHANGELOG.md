@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump jscpd ([#258](https://github.com/unbraind/pm-ado/pull/258))
+
 ## 2026.12.31 - 2026-12-31
 
 ### Fixed

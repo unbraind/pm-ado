@@ -1455,6 +1455,59 @@ test("resolution commands save core Plan bodies and render JSON/TOON without git
   assert.equal((await f.host(["ado", "resolve-plan", "--item", item.id, "--json"], { ADO_TOKEN: "" })).code, 4);
 });
 
+test("resolution writes use pm's author precedence", async (t) => {
+  for (const [expected, environment, option] of [
+    ["agent-a", undefined, undefined],
+    ["harness:codex", undefined, undefined],
+    ["env-agent", "env-agent", undefined],
+    ["option-agent", "env-agent", "option-agent"],
+  ] as const) await t.test(expected, async (sub) => {
+    const { f, item } = await importedFixture(sub);
+    const settings = await runtimeSdk.readSettings(f.pmRoot);
+    await runtimeSdk.writeSettings(f.pmRoot, { ...settings, author_default: environment === undefined ? expected : "agent-a" });
+    if (environment === undefined) delete f.env.PM_AUTHOR;
+    else f.env.PM_AUTHOR = environment;
+    const author = option === undefined ? [] : ["--author", option];
+    advanceAzureFields(f, 1, { "System.Title": "Reviewed remote change" });
+    const planned = await f.host([...author, "ado", "resolve-plan", "--item", item.id, "--save", "--json"]);
+    assert.equal(planned.code, 0, planned.stdout + planned.stderr);
+    const { plan, plan_id } = JSON.parse(planned.stdout) as { plan: ResolutionPlan; plan_id: string };
+    const artifact = join(f.root, "decision.json");
+    writeFileSync(artifact, JSON.stringify(choices(plan, "remote")));
+    const applied = await f.host([...author, "ado", "resolve-apply", "--artifact", artifact, "--json"]);
+    assert.equal(applied.code, 0, applied.stdout + applied.stderr);
+    assert.equal((await f.pm.get(item.id)).item.title, "Reviewed remote change");
+    const history = await runtimeSdk.readHistorySnapshot(runtimeSdk.getHistoryPath(f.pmRoot, item.id), item.id);
+    assert.equal(history.entries.at(-1)?.author, expected);
+    const savedHistory = await runtimeSdk.readHistorySnapshot(runtimeSdk.getHistoryPath(f.pmRoot, plan_id), plan_id);
+    assert.equal(savedHistory.entries[0]?.author, expected);
+  });
+});
+
+test("import, export and sync write with the project author", async (t) => {
+  const f = await fixture(t);
+  const settings = await runtimeSdk.readSettings(f.pmRoot);
+  await runtimeSdk.writeSettings(f.pmRoot, { ...settings, author_default: "harness:codex" });
+  delete f.env.PM_AUTHOR;
+  const imported = await f.host(["ado", "import", "--json"]);
+  assert.equal(imported.code, 0, imported.stdout + imported.stderr);
+  const item = await row(f.pm);
+  const historyPath = runtimeSdk.getHistoryPath(f.pmRoot, item.id);
+  const importedHistory = (await runtimeSdk.readHistorySnapshot(historyPath, item.id)).entries;
+  assert.equal(importedHistory[0]?.author, "harness:codex");
+  assert.equal(importedHistory.at(-1)?.author, "harness:codex");
+  await f.pm.update(item.id, { title: "Local title to export" });
+  const exported = await f.host(["ado", "export", "--json"]);
+  assert.equal(exported.code, 0, exported.stdout + exported.stderr);
+  assert.equal(f.items.get(1)?.fields["System.Title"], "Local title to export");
+  assert.equal((await runtimeSdk.readHistorySnapshot(historyPath, item.id)).entries.at(-1)?.author, "harness:codex");
+  advanceAzureFields(f, 1, { "System.Title": "Remote title to sync" });
+  const synced = await f.host(["ado", "sync", "--json"]);
+  assert.equal(synced.code, 0, synced.stdout + synced.stderr);
+  assert.equal((await f.pm.get(item.id)).item.title, "Remote title to sync");
+  assert.equal((await runtimeSdk.readHistorySnapshot(historyPath, item.id)).entries.at(-1)?.author, "harness:codex");
+});
+
 test("resolution handlers expose typed refusal remedies and core Plan artifacts through the host SDK", async (t) => {
   const f = await fixture(t);
   await f.command("import");

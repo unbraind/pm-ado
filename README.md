@@ -23,7 +23,8 @@ pm health --strict-exit --output-format toon
 pm ado validate --json
 ```
 
-Strict health should exit 0 with these verdict fields.
+Strict health should exit 0 with these verdict fields. It also checks the packages that you installed for all projects.
+If it names one of those, update that package; pm-ado is not the cause.
 
 ```toon
 ok: true

@@ -68,7 +68,7 @@
     "eslint": "10.17.0",
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-instrument": "6.0.3",
-    "jscpd": "5.4.4",
+    "jscpd": "5.5.0",
     "pm-changelog": "2026.12.29",
     "pm-ops": "2026.12.29",
     "typescript": "7.1.2",

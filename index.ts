@@ -1138,7 +1138,7 @@ const defineExtension = <TModule extends ExtensionModule>(module: TModule): TMod
 
 export default defineExtension({
   name: "pm-ado",
-  version: "2026.12.30",
+  version: "2026.12.31",
 
   activate(api: ExtensionApi) {
     // schema — Azure DevOps provenance, including the revision every write asserts.

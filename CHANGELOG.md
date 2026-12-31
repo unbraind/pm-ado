@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.31 - 2026-12-31
 
 ### Fixed
 
@@ -8,6 +8,7 @@
 
 ### Dependencies
 
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#255](https://github.com/unbraind/pm-ado/pull/255))
 - Bump the pm-github-workflows group with 2 updates ([#254](https://github.com/unbraind/pm-ado/pull/254))
 - Bump minimatch from 11.0.12 to 11.0.31 ([#253](https://github.com/unbraind/pm-ado/pull/253))
 

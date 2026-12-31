@@ -1,0 +1,21 @@
+id: pm-ado-project-author
+title: Resolving a conflict records unknown although the project has a default author
+description: "pm ado resolution apply took --author, then PM_AUTHOR, then unknown. pm looks at the default author of the project first, so a resolved conflict had no author in the history."
+type: Issue
+status: closed
+priority: 2
+tags[1]: author
+created_at: "2026-12-31T17:35:36.910Z"
+updated_at: "2026-12-31T17:36:47.913Z"
+closed_at: "2026-12-31T17:36:47.879Z"
+completed_at: "2026-12-31T17:36:47.879Z"
+author: claude-orchestrator
+acceptance_criteria: "Conflict resolution records the author that pm create records in the same project, also a harness name."
+resolution: The service in resolution.ts reads the settings of the project first.
+expected_result: The history of a resolved conflict names its author.
+actual_result: "The regression reads agent-a and harness:codex from the history; it recorded unknown for both with the old code."
+files[2]{path,scope}:
+  resolution.ts,project
+  test/sync.test.ts,project
+close_reason: Conflict resolution resolves the author through selectImportAuthor of the SDK with the default of the project.
+body: ""

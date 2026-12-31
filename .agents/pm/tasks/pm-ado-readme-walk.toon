@@ -1,0 +1,29 @@
+id: pm-ado-readme-walk
+title: Make the pm-ado README runnable from a fresh project
+description: "Walk the published guide, separate the offline demo from Azure account examples, and verify author selection for native writes."
+type: Task
+status: closed
+priority: 2
+tags: []
+created_at: "2026-12-31T17:25:42.629Z"
+updated_at: "2026-12-31T17:36:49.810Z"
+closed_at: "2026-12-31T17:36:49.787Z"
+completed_at: "2026-12-31T17:36:49.787Z"
+author: codex-sol
+resolution: The setup drops all Azure settings of the reader's shell; commands that need an organization are text.
+expected_result: "A new user sees which settings are missing, and nothing reaches a real organization."
+actual_result: "Walk with the packed build and without an author in the shell: 0 failures, last block 3."
+comments[3]{created_at,author,text}:
+  "2026-12-31T17:26:02.812Z",codex-sol,"The latest published walk here reproduced eight failing lines. Triage, artifact inspection, and link planning and apply require Azure credentials even for a new tracker. The benchmark command needs a source checkout. I will preserve those workflows as reference and check resolution writes for the missing project author fallback."
+  "2026-12-31T17:29:44.600Z",codex-sol,"The regression without the resolution fix recorded unknown in native item history for both agent-a and harness:codex. The PM_AUTHOR and explicit --author controls passed. Resolution now uses the same SDK author resolver as sync. The packed README walk passed all three blocks, including strict health with zero warnings and a demo task attributed to agent-a."
+  "2026-12-31T17:31:44.510Z",codex-sol,"Published baseline: eight failures across triage, the source-only measurement, artifact-plan and link-plan/apply. The guide now passes all three blocks against both the published package and the candidate archive. Linked tests passed 10 focused sync, resolution and triage checks and 35 documentation, install and fixture checks. Type checking with unused-name checks, lint, duplication and docstrings passed. Azure account examples are reference text; live acceptance remains pending."
+files[2]{path,scope}:
+  resolution.ts,project
+  test/sync.test.ts,project
+tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "npm run build && npm run build:test && node --test --test-concurrency=2 --test-name-pattern=\"^(resolution writes use pm|import, export and sync write with the project author|resolution commands save core Plan bodies|resolution handlers expose typed refusal|triage review 7 emitted commands|triage measures)\" test/sync.test.ts",project,240,codex-sol,"2026-12-31T17:29:59.791Z",local_mutation,docs/readme-walk
+  npm run build && node --test --test-concurrency=2 test/installed-extension-health.test.ts test/release-approval.test.ts test/process-fixture.test.ts,project,180,codex-sol,"2026-12-31T17:30:00.917Z",local_mutation,docs/readme-walk
+docs[1]{path,scope}:
+  README.md,project
+close_reason: Every shell block of the README runs in a fresh demo project without an Azure account; the walk went from 8 failures to none.
+body: ""

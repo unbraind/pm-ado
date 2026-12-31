@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Resolving a conflict records unknown although the project has a default author ([pm-ado-project-author](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/issues/pm-ado-project-author.toon))
+
+### Other
+
+- Make the pm-ado README runnable from a fresh project ([pm-ado-readme-walk](https://github.com/unbraind/pm-ado/blob/main/.agents/pm/tasks/pm-ado-readme-walk.toon))
+
+### Dependencies
+
+- Bump jscpd ([#258](https://github.com/unbraind/pm-ado/pull/258))
+
 ## 2026.12.31 - 2026-12-31
 
 ### Fixed
